@@ -293,13 +293,25 @@ export default function Viewport3D(props: Viewport3DProps) {
       const rad = THREE.MathUtils.degToRad(deg);
       const pBase = toThree(d.hinge_pivot_mm);
 
-      if (d.mechanism === "lift-off") {
+      if (d.mechanism === "lift-off-framed" || d.mechanism === "lift-off-vhb") {
         const frac = Math.min(1, deg / 100);
-        const offset = frac * 0.35;
+        const offset = frac * 0.36;
+        const liftUp = Math.min(1, frac * 2.5) * 0.03; // clears bottom U-channel ledge
         if (d.side === "left-rear") {
-          piv.primary.position.set(pBase.x - offset, pBase.y, pBase.z);
+          piv.primary.position.set(pBase.x - offset, pBase.y + liftUp, pBase.z);
         } else {
-          piv.primary.position.set(pBase.x, pBase.y, pBase.z - offset);
+          piv.primary.position.set(pBase.x, pBase.y + liftUp, pBase.z - offset);
+        }
+        piv.primary.rotation.y = 0;
+      } else if (d.mechanism === "sliding-exterior") {
+        const frac = Math.min(1, deg / 100);
+        const travel = (d.leaf_width_mm / 1000) * 0.96 * frac;
+        if (d.side === "left-rear") {
+          // Slide forward (-Y engineering = +Z Three.js) cleanly over wall-left-front
+          piv.primary.position.set(pBase.x, pBase.y, pBase.z + travel);
+        } else {
+          // Slide left (-X) cleanly over wall-back-left
+          piv.primary.position.set(pBase.x - travel, pBase.y, pBase.z);
         }
         piv.primary.rotation.y = 0;
       } else if (d.mechanism === "bifold-track") {

@@ -77,9 +77,11 @@ def list_variants() -> dict[str, object]:
                 {"value": "polycarb-6mm-mullion", "label": "6 mm polycarbonate + removable centre mullion"},
             ],
             "side_access": [
+                {"value": "sliding-exterior", "label": "Exterior 1D sliding doors (zero swing, zero lifting, zero Lexan holes)"},
+                {"value": "lift-off-framed", "label": "Lift-off · 30×30 alum perimeter frame (T-slot handles, zero Lexan holes)"},
+                {"value": "lift-off-vhb", "label": "Lift-off · 3M VHB J-edge pulls (lightest, zero Lexan holes)"},
+                {"value": "swing-doors", "label": "Simple outward hinged swing doors (zero Lexan holes)"},
                 {"value": "bifold-printed-track", "label": "Printed PETG overhead track bifolds (v3)"},
-                {"value": "swing-doors", "label": "Simple outward hinged swing doors"},
-                {"value": "lift-off-panels", "label": "Tool-free quarter-turn lift-off panels"},
             ],
             "roof_style": [
                 {"value": "six-panel-bolted", "label": "6 panels · 84 M6 bolts (v3)"},

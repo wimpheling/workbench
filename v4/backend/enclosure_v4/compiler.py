@@ -584,14 +584,25 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         explode_dir=(0.0, 240.0, 0.0),
     )
 
-    # Rear electrical: Shapeoko 5 Pro controller + printed STOP cradle (exterior rear-left)
+    # Rear electrical: Shapeoko 5 Pro controller + printed STOP cradle
+    # When back-right uses an exterior sliding door, mount controller on lower interior rear-left pad
+    # so the exterior sliding panel clears wall-back-left cleanly!
+    ctrl_y = (
+        y_b - half - 52.0
+        if variant.side_access == "sliding-exterior"
+        else y_b + half + wt + 46.0
+    )
     visual_parts.append(
         VisualPart(
             id="elec-shapeoko-controller",
-            name="Shapeoko 5 Pro controller box (171×337×89 mm exterior mount)",
+            name=(
+                "Shapeoko 5 Pro controller box (low interior rear-left mount, clears sliding rail)"
+                if variant.side_access == "sliding-exterior"
+                else "Shapeoko 5 Pro controller box (171×337×89 mm exterior mount)"
+            ),
             category="electrical",
             assembly="rear-electrical",
-            center_mm=(x_back_mid * 0.58, y_b + half + wt + 46.0, H * 0.52),
+            center_mm=(x_back_mid * 0.58, ctrl_y, H * 0.35 if variant.side_access == "sliding-exterior" else H * 0.52),
             size_mm=(337.0, 89.0, 171.0),
             color="#334155",
             catalog_id="REAR-ELECTRICAL-KIT",
@@ -1181,49 +1192,127 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     hardware_parts_count=14,
                 )
             )
-        else:  # lift-off-panels
-            panel_h = H + p
-            panel_w = open_w + p
-            mass_a = (panel_w * panel_h / 1e6) * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3 + 0.55
+        elif variant.side_access == "lift-off-framed":
+            # Zero-drill Lexan captured in 30x30 aluminium perimeter frame + FSP08 rubber;
+            # handles bolt to T-slots, rests in bottom drop-in U-channel, held by 4 frame latches.
+            panel_h = H - 10.0
+            panel_w = open_w + 16.0
+            mass_a = (
+                2.0 * (panel_w + panel_h) / 1000.0 * door_frame_prof.mass_kg_per_m
+                + (panel_w - 60.0) * (panel_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
+                + 0.75
+            )
             if is_left:
                 pivot = (x_l - half, y_left_mid + half + open_w / 2.0, H / 2.0)
-                center = (x_l - half - 4.0, y_left_mid + half + open_w / 2.0, H / 2.0)
-                size = (6.0, panel_w, panel_h)
+                center = (x_l - half - 16.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                glz_sz = (4.0, panel_w - 60.0, panel_h - 60.0)
+                segs = [
+                    ("stile-1", (center[0], center[1] - panel_w / 2.0 + 15.0, center[2]), (30.0, 30.0, panel_h)),
+                    ("stile-2", (center[0], center[1] + panel_w / 2.0 - 15.0, center[2]), (30.0, 30.0, panel_h)),
+                    ("rail-top", (center[0], center[1], center[2] + panel_h / 2.0 - 15.0), (30.0, panel_w - 60.0, 30.0)),
+                    ("rail-bot", (center[0], center[1], center[2] - panel_h / 2.0 + 15.0), (30.0, panel_w - 60.0, 30.0)),
+                ]
             else:
                 pivot = (x_back_mid + half + open_w / 2.0, y_b + half, H / 2.0)
-                center = (x_back_mid + half + open_w / 2.0, y_b + half + 4.0, H / 2.0)
-                size = (panel_w, 6.0, panel_h)
+                center = (x_back_mid + half + open_w / 2.0, y_b + half + 16.0, H / 2.0)
+                glz_sz = (panel_w - 60.0, 4.0, panel_h - 60.0)
+                segs = [
+                    ("stile-1", (center[0] - panel_w / 2.0 + 15.0, center[1], center[2]), (30.0, 30.0, panel_h)),
+                    ("stile-2", (center[0] + panel_w / 2.0 - 15.0, center[1], center[2]), (30.0, 30.0, panel_h)),
+                    ("rail-top", (center[0], center[1], center[2] + panel_h / 2.0 - 15.0), (panel_w - 60.0, 30.0, 30.0)),
+                    ("rail-bot", (center[0], center[1], center[2] - panel_h / 2.0 + 15.0), (panel_w - 60.0, 30.0, 30.0)),
+                ]
 
             add_panel(
-                f"{side}-liftoff-panel",
-                f"{side.replace('-', ' ').title()} lift-off panel (quarter-turn latches)",
+                f"{side}-liftoff-glazing",
+                f"{side.replace('-', ' ').title()} framed lift-off glazing (4 mm Lexan in FSP08, zero holes)",
                 side_glz_cat,
                 center,
-                size,
+                glz_sz,
                 "x" if is_left else "y",
                 side,
                 color="#a78bfa",
-                opacity=0.45,
+                opacity=0.42,
                 motion_group=f"{side}-a",
                 category="glazing",
                 explode_dir=exp_dir,
             )
-            # 4 quarter-turn quick latches around perimeter
-            for lidx, lz in enumerate((120.0, H - 120.0)):
+            for seg_name, seg_c, seg_sz in segs:
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-frame-{seg_name}",
+                        name=f"{side} lift-off 30×30 perimeter {seg_name}",
+                        category="extrusion",
+                        assembly=side,
+                        center_mm=seg_c,
+                        size_mm=seg_sz,
+                        color="#cbd5e1",
+                        motion_group=f"{side}-a",
+                        catalog_id="AST03003004",
+                        mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
+                        provenance="verified-spec",
+                        explode_dir=exp_dir,
+                    )
+                )
+            # Two handles bolted cleanly into the aluminium vertical stiles (zero Lexan holes!)
+            for gsign in (-1, 1):
+                hc = (
+                    (center[0] - 28.0, center[1] + gsign * (panel_w / 2.0 - 15.0), H * 0.5)
+                    if is_left
+                    else (center[0] + gsign * (panel_w / 2.0 - 15.0), center[1] + 28.0, H * 0.5)
+                )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-tslot-handle-{gsign}",
+                        name=f"{side} T-slot bolted aluminium-frame handle (zero Lexan holes)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=hc,
+                        size_mm=(34.0, 18.0, 115.0) if is_left else (18.0, 34.0, 115.0),
+                        color="#0f172a",
+                        motion_group=f"{side}-a",
+                        catalog_id="MAG-LATCH-KIT",
+                        mass_kg=0.09,
+                        provenance="datasheet-estimate",
+                        explode_dir=exp_dir,
+                    )
+                )
+            # Frame-mounted bottom resting U-channel ledge + 4 quarter-turn top/side latches
+            ledge_c = (
+                (x_l - half - 16.0, center[1], z_bot + 4.0)
+                if is_left
+                else (center[0], y_b + half + 16.0, z_bot + 4.0)
+            )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-bottom-ledge",
+                    name=f"{side} bottom drop-in resting channel (supports full door weight)",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=ledge_c,
+                    size_mm=(36.0, panel_w - 10.0, 22.0) if is_left else (panel_w - 10.0, 36.0, 22.0),
+                    color="#64748b",
+                    catalog_id="TOGGLE-CLAMP-KIT",
+                    mass_kg=0.55,
+                    provenance="assumed",
+                    explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
+                )
+            )
+            for lidx, lz in enumerate((140.0, H - 100.0)):
                 for sign_s in (-1, 1):
                     lc = (
-                        (center[0] - 8.0, center[1] + sign_s * (panel_w * 0.42), lz)
+                        (center[0] - 18.0, center[1] + sign_s * (panel_w * 0.44), lz)
                         if is_left
-                        else (center[0] + sign_s * (panel_w * 0.42), center[1] + 8.0, lz)
+                        else (center[0] + sign_s * (panel_w * 0.44), center[1] + 18.0, lz)
                     )
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-latch-{lidx}-{sign_s}",
-                            name="Quarter-turn lift-off latch",
+                            name="Frame-mounted quarter-turn latch",
                             category="hardware",
                             assembly=side,
                             center_mm=lc,
-                            size_mm=(16.0, 32.0, 22.0) if is_left else (32.0, 16.0, 22.0),
+                            size_mm=(18.0, 32.0, 22.0) if is_left else (32.0, 18.0, 22.0),
                             color="#f59e0b",
                             motion_group=f"{side}-a",
                             catalog_id="TOGGLE-CLAMP-KIT",
@@ -1232,56 +1321,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                             explode_dir=exp_dir,
                         )
                     )
-            # Bottom resting U-channel ledge (bolted to bottom rail — supports panel weight automatically)
-            ledge_c = (
-                (x_l - half - 8.0, center[1], z_bot + 5.0)
-                if is_left
-                else (center[0], y_b + half + 8.0, z_bot + 5.0)
-            )
-            visual_parts.append(
-                VisualPart(
-                    id=f"{side}-bottom-ledge",
-                    name=f"{side} bottom drop-in resting channel (supports panel weight)",
-                    category="hardware",
-                    assembly=side,
-                    center_mm=ledge_c,
-                    size_mm=(20.0, panel_w - 20.0, 22.0) if is_left else (panel_w - 20.0, 20.0, 22.0),
-                    color="#64748b",
-                    catalog_id="TOGGLE-CLAMP-KIT",
-                    mass_kg=0.45,
-                    provenance="assumed",
-                    explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
-                )
-            )
-            # Two grab handles on lift-off panel so operator can lift it off cleanly
-            for gsign in (-1, 1):
-                hc = (
-                    (center[0] - 20.0, center[1] + gsign * (panel_w * 0.28), H * 0.5)
-                    if is_left
-                    else (center[0] + gsign * (panel_w * 0.28), center[1] + 20.0, H * 0.5)
-                )
-                visual_parts.append(
-                    VisualPart(
-                        id=f"{side}-grab-handle-{gsign}",
-                        name=f"{side} lift-off grab handle",
-                        category="hardware",
-                        assembly=side,
-                        center_mm=hc,
-                        size_mm=(32.0, 18.0, 110.0) if is_left else (18.0, 32.0, 110.0),
-                        color="#0f172a",
-                        motion_group=f"{side}-a",
-                        catalog_id="MAG-LATCH-KIT",
-                        mass_kg=0.07,
-                        provenance="assumed",
-                        explode_dir=exp_dir,
-                    )
-                )
             doors.append(
                 DoorMechanism(
                     id=side,
-                    name=f"{side.replace('-', ' ').title()} lift-off panel",
+                    name=f"{side.replace('-', ' ').title()} alum-framed lift-off door",
                     side=side,  # type: ignore[arg-type]
-                    mechanism="lift-off",
+                    mechanism="lift-off-framed",
                     hinge_pivot_mm=pivot,
                     open_angle_deg=0.0,
                     swing_sign=1,
@@ -1290,8 +1335,290 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     leaf_mass_kg=round(mass_a, 3),
                     hinge_count=0,
                     hinge_catalog_id=hinge_cat,
-                    part_ids_primary=[f"{side}-liftoff-panel"],
-                    hardware_parts_count=6,
+                    part_ids_primary=[f"{side}-liftoff-glazing"],
+                    hardware_parts_count=12,
+                )
+            )
+        elif variant.side_access == "lift-off-vhb":
+            # Frameless 4 mm Lexan sheet (~4.6 kg) with zero holes:
+            # rests in bottom U-channel, held by frame-mounted turn-buttons, gripped via 3M VHB J-edge pulls.
+            panel_h = H + p
+            panel_w = open_w + p
+            mass_a = (panel_w * panel_h / 1e6) * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3 + 0.35
+            if is_left:
+                pivot = (x_l - half, y_left_mid + half + open_w / 2.0, H / 2.0)
+                center = (x_l - half - 4.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                size = (4.0, panel_w, panel_h)
+            else:
+                pivot = (x_back_mid + half + open_w / 2.0, y_b + half, H / 2.0)
+                center = (x_back_mid + half + open_w / 2.0, y_b + half + 4.0, H / 2.0)
+                size = (panel_w, 4.0, panel_h)
+
+            add_panel(
+                f"{side}-vhb-panel",
+                f"{side.replace('-', ' ').title()} frameless 4 mm Lexan lift-off (zero holes)",
+                side_glz_cat,
+                center,
+                size,
+                "x" if is_left else "y",
+                side,
+                color="#c084fc",
+                opacity=0.45,
+                motion_group=f"{side}-a",
+                category="glazing",
+                explode_dir=exp_dir,
+            )
+            # Two anodized aluminium J-profile edge-pull strips bonded with 3M VHB tape (zero holes!)
+            for gsign in (-1, 1):
+                ec = (
+                    (center[0] - 11.0, center[1] + gsign * (panel_w / 2.0 - 12.0), H * 0.5)
+                    if is_left
+                    else (center[0] + gsign * (panel_w / 2.0 - 12.0), center[1] + 11.0, H * 0.5)
+                )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-vhb-edge-pull-{gsign}",
+                        name=f"{side} anodized J-profile 3M VHB edge-pull strip (zero Lexan holes)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=ec,
+                        size_mm=(20.0, 22.0, 260.0) if is_left else (22.0, 20.0, 260.0),
+                        color="#e11d48",
+                        motion_group=f"{side}-a",
+                        catalog_id="VHB-EDGE-PULL-PAIR",
+                        mass_kg=0.08,
+                        provenance="assumed",
+                        explode_dir=exp_dir,
+                    )
+                )
+            # Bottom drop-in U-channel ledge + 4 frame-mounted overlapping turn-button clamps (zero holes!)
+            ledge_c = (
+                (x_l - half - 8.0, center[1], z_bot + 5.0)
+                if is_left
+                else (center[0], y_b + half + 8.0, z_bot + 5.0)
+            )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-bottom-ledge",
+                    name=f"{side} bottom drop-in U-channel ledge",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=ledge_c,
+                    size_mm=(18.0, panel_w - 16.0, 20.0) if is_left else (panel_w - 16.0, 18.0, 20.0),
+                    color="#64748b",
+                    catalog_id="TOGGLE-CLAMP-KIT",
+                    mass_kg=0.40,
+                    provenance="assumed",
+                    explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
+                )
+            )
+            for lidx, lz in enumerate((160.0, H - 100.0)):
+                for sign_s in (-1, 1):
+                    lc = (
+                        (x_l - half - 10.0, center[1] + sign_s * (panel_w * 0.48), lz)
+                        if is_left
+                        else (center[0] + sign_s * (panel_w * 0.48), y_b + half + 10.0, lz)
+                    )
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-turnbutton-{lidx}-{sign_s}",
+                            name="Frame-mounted overlapping turn-button clamp (zero Lexan holes)",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=lc,
+                            size_mm=(16.0, 34.0, 18.0) if is_left else (34.0, 16.0, 18.0),
+                            color="#f59e0b",
+                            catalog_id="TOGGLE-CLAMP-KIT",
+                            mass_kg=0.075,
+                            provenance="assumed",
+                            explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
+                        )
+                    )
+            doors.append(
+                DoorMechanism(
+                    id=side,
+                    name=f"{side.replace('-', ' ').title()} 3M VHB edge-pull lift-off",
+                    side=side,  # type: ignore[arg-type]
+                    mechanism="lift-off-vhb",
+                    hinge_pivot_mm=pivot,
+                    open_angle_deg=0.0,
+                    swing_sign=1,
+                    leaf_width_mm=panel_w,
+                    leaf_height_mm=panel_h,
+                    leaf_mass_kg=round(mass_a, 3),
+                    hinge_count=0,
+                    hinge_catalog_id=hinge_cat,
+                    part_ids_primary=[f"{side}-vhb-panel"],
+                    hardware_parts_count=8,
+                )
+            )
+        else:  # sliding-exterior
+            # Exterior 1D straight sliding door: 30x30 framed Lexan (zero holes!) riding on
+            # top & bottom exterior aluminium tracks. Left-rear slides forward over wall-left-front;
+            # back-right slides left over wall-back-left. Zero swing clearance, zero lifting!
+            leaf_h = H - 24.0
+            leaf_w = open_w + 20.0
+            mass_a = (
+                2.0 * (leaf_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
+                + (leaf_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
+                + 1.1
+            )
+            if is_left:
+                pivot = (x_l - half - 28.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                center = (x_l - half - 28.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                glz_sz = (4.0, leaf_w - 60.0, leaf_h - 60.0)
+                sl_segs = [
+                    ("stile-1", (center[0], center[1] - leaf_w / 2.0 + 15.0, center[2]), (30.0, 30.0, leaf_h)),
+                    ("stile-2", (center[0], center[1] + leaf_w / 2.0 - 15.0, center[2]), (30.0, 30.0, leaf_h)),
+                    ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (30.0, leaf_w - 60.0, 30.0)),
+                    ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (30.0, leaf_w - 60.0, 30.0)),
+                ]
+                handle_c = (center[0] - 26.0, center[1] - leaf_w / 2.0 + 28.0, center[2])
+                handle_sz = (32.0, 18.0, 120.0)
+                # Full-depth exterior top & bottom sliding rails (Y = 0..D)
+                for rtag, rz in (("top", z_top), ("bot", z_bot)):
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-slide-rail-{rtag}",
+                            name=f"{side} exterior 1D sliding track ({rtag})",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=(x_l - half - 28.0, D / 2.0, rz),
+                            size_mm=(34.0, D + p, 24.0),
+                            color="#0ea5e9",
+                            catalog_id="SLIDING-TRACK-KIT",
+                            mass_kg=0.65,
+                            provenance="assumed",
+                            explode_dir=(-140.0, 0.0, 0.0),
+                        )
+                    )
+                for wsign in (-1, 1):
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-vwheel-{wsign}",
+                            name=f"{side} top V-wheel roller carriage",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=(center[0], center[1] + wsign * (leaf_w * 0.36), z_top - 12.0),
+                            size_mm=(38.0, 52.0, 32.0),
+                            color="#f59e0b",
+                            motion_group=f"{side}-a",
+                            catalog_id="SLIDING-TRACK-KIT",
+                            mass_kg=0.18,
+                            provenance="assumed",
+                            explode_dir=exp_dir,
+                        )
+                    )
+            else:
+                pivot = (x_back_mid + half + open_w / 2.0, y_b + half + 28.0, H / 2.0)
+                center = (x_back_mid + half + open_w / 2.0, y_b + half + 28.0, H / 2.0)
+                glz_sz = (leaf_w - 60.0, 4.0, leaf_h - 60.0)
+                sl_segs = [
+                    ("stile-1", (center[0] - leaf_w / 2.0 + 15.0, center[1], center[2]), (30.0, 30.0, leaf_h)),
+                    ("stile-2", (center[0] + leaf_w / 2.0 - 15.0, center[1], center[2]), (30.0, 30.0, leaf_h)),
+                    ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (leaf_w - 60.0, 30.0, 30.0)),
+                    ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (leaf_w - 60.0, 30.0, 30.0)),
+                ]
+                handle_c = (center[0] - leaf_w / 2.0 + 28.0, center[1] + 26.0, center[2])
+                handle_sz = (18.0, 32.0, 120.0)
+                # Full-width exterior top & bottom sliding rails (X = 0..W)
+                for rtag, rz in (("top", z_top), ("bot", z_bot)):
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-slide-rail-{rtag}",
+                            name=f"{side} exterior 1D sliding track ({rtag})",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=(W / 2.0, y_b + half + 28.0, rz),
+                            size_mm=(W + p, 34.0, 24.0),
+                            color="#0ea5e9",
+                            catalog_id="SLIDING-TRACK-KIT",
+                            mass_kg=0.65,
+                            provenance="assumed",
+                            explode_dir=(0.0, 140.0, 0.0),
+                        )
+                    )
+                for wsign in (-1, 1):
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-vwheel-{wsign}",
+                            name=f"{side} top V-wheel roller carriage",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=(center[0] + wsign * (leaf_w * 0.36), center[1], z_top - 12.0),
+                            size_mm=(52.0, 38.0, 32.0),
+                            color="#f59e0b",
+                            motion_group=f"{side}-a",
+                            catalog_id="SLIDING-TRACK-KIT",
+                            mass_kg=0.18,
+                            provenance="assumed",
+                            explode_dir=exp_dir,
+                        )
+                    )
+
+            add_panel(
+                f"{side}-sliding-glazing",
+                f"{side.replace('-', ' ').title()} exterior 1D sliding door glazing (4 mm Lexan in FSP08, zero holes)",
+                side_glz_cat,
+                center,
+                glz_sz,
+                "x" if is_left else "y",
+                side,
+                color="#38bdf8",
+                opacity=0.44,
+                motion_group=f"{side}-a",
+                category="glazing",
+                explode_dir=exp_dir,
+            )
+            for seg_name, seg_c, seg_sz in sl_segs:
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-slide-{seg_name}",
+                        name=f"{side} sliding door 30×30 {seg_name}",
+                        category="extrusion",
+                        assembly=side,
+                        center_mm=seg_c,
+                        size_mm=seg_sz,
+                        color="#cbd5e1",
+                        motion_group=f"{side}-a",
+                        catalog_id="AST03003004",
+                        mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
+                        provenance="verified-spec",
+                        explode_dir=exp_dir,
+                    )
+                )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-slide-handle",
+                    name=f"{side} sliding door T-slot pull handle (zero Lexan holes)",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=handle_c,
+                    size_mm=handle_sz,
+                    color="#0f172a",
+                    motion_group=f"{side}-a",
+                    catalog_id="SLIDING-TRACK-KIT",
+                    mass_kg=0.12,
+                    provenance="assumed",
+                    explode_dir=exp_dir,
+                )
+            )
+            doors.append(
+                DoorMechanism(
+                    id=side,
+                    name=f"{side.replace('-', ' ').title()} exterior 1D sliding door",
+                    side=side,  # type: ignore[arg-type]
+                    mechanism="sliding-exterior",
+                    hinge_pivot_mm=pivot,
+                    open_angle_deg=100.0,  # 0..100% slide travel along wall
+                    swing_sign=1,
+                    leaf_width_mm=leaf_w,
+                    leaf_height_mm=leaf_h,
+                    leaf_mass_kg=round(mass_a, 3),
+                    hinge_count=0,
+                    hinge_catalog_id=hinge_cat,
+                    part_ids_primary=[f"{side}-sliding-glazing"],
+                    hardware_parts_count=16,
                 )
             )
 

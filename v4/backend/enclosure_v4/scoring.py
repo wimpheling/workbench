@@ -109,9 +109,17 @@ def _generate_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
                     " Fit 8 mm steel track adapters, 5 PETG track modules, steel keepers, and rollers per bifold."
                     if v.side_access == "bifold-printed-track"
                     else (
-                        " Fit 4 quarter-turn latches per lift-off side/rear panel (no swing clearance needed)."
-                        if v.side_access == "lift-off-panels"
-                        else " Hang simple outward-swing polycarbonate access doors on left-rear and back-right."
+                        " Bolt top & bottom exterior sliding tracks to the outer T-slots and hang the framed polycarbonate sliding doors (zero Lexan holes)."
+                        if v.side_access == "sliding-exterior"
+                        else (
+                            " Assemble 30×30 perimeter frames around side/rear Lexan (FSP08 rubber, zero holes), bolt handles to T-slots, and fit bottom drop-in channels + quarter-turn latches."
+                            if v.side_access == "lift-off-framed"
+                            else (
+                                " Bond 3M VHB aluminium J-edge pulls onto the vertical edges of the 4 mm Lexan sheets (zero holes) and fit bottom drop-in channels + frame-mounted turn-button clamps."
+                                if v.side_access == "lift-off-vhb"
+                                else " Hang simple outward-swing polycarbonate access doors on left-rear and back-right."
+                            )
+                        )
                     )
                 )
             ),
@@ -154,7 +162,7 @@ def build_bom(design: DesignGraph) -> BomReport:
     for bm in design.beams:
         ext_cuts[bm.catalog_id].append(round(bm.length_mm, 1))
     for d in design.doors:
-        if d.mechanism == "lift-off":
+        if d.mechanism == "lift-off-vhb":
             continue
         ext_cuts["AST03003004"].extend(
             [
@@ -239,12 +247,12 @@ def build_bom(design: DesignGraph) -> BomReport:
         spec = JOINTS[j.catalog_id]
         qty = max(1, round(j.fastener_count / max(1, spec.fastener_count)))
         joint_counts[j.catalog_id] += qty
-    hinged_leaves = sum(
+    framed_leaves = sum(
         (2 if d.mechanism == "bifold-track" else 1)
         for d in design.doors
-        if d.mechanism != "lift-off"
+        if d.mechanism != "lift-off-vhb"
     )
-    joint_counts["CJP3030L"] += hinged_leaves * 4
+    joint_counts["CJP3030L"] += framed_leaves * 4
 
     for cat_id, qty in sorted(joint_counts.items()):
         spec = JOINTS[cat_id]
@@ -325,10 +333,14 @@ def build_bom(design: DesignGraph) -> BomReport:
 
     n_swing = sum(1 for d in design.doors if d.mechanism == "swing")
     n_bifold = sum(1 for d in design.doors if d.mechanism == "bifold-track")
-    n_liftoff = sum(1 for d in design.doors if d.mechanism == "lift-off")
+    n_liftoff_framed = sum(1 for d in design.doors if d.mechanism == "lift-off-framed")
+    n_liftoff_vhb = sum(1 for d in design.doors if d.mechanism == "lift-off-vhb")
+    n_sliding = sum(1 for d in design.doors if d.mechanism == "sliding-exterior")
 
-    add_misc("MAG-LATCH-KIT", n_swing, "kits", "Handles + closure catch for swing doors.")
-    add_misc("TOGGLE-CLAMP-KIT", n_liftoff * 4, "pcs", "Quarter-turn tool-free latches for lift-off side/rear panels.")
+    add_misc("MAG-LATCH-KIT", n_swing + n_liftoff_framed, "kits", "T-slot bolted handles + latches (zero Lexan holes).")
+    add_misc("TOGGLE-CLAMP-KIT", (n_liftoff_framed + n_liftoff_vhb) * 4, "pcs", "Frame-mounted quarter-turn latches for lift-off doors (zero Lexan holes).")
+    add_misc("VHB-EDGE-PULL-PAIR", n_liftoff_vhb, "pairs", "Anodized J-profile 3M VHB edge pulls (zero Lexan holes).")
+    add_misc("SLIDING-TRACK-KIT", n_sliding, "door kits", "Exterior top/bottom sliding rails + V-wheel carriages + pull.")
     add_misc("BIFOLD-TRACK-KIT", n_bifold, "door kits")
 
     dims = variant.dimensions
@@ -339,7 +351,7 @@ def build_bom(design: DesignGraph) -> BomReport:
             sum(
                 2 * (d.leaf_width_mm + d.secondary_width_mm + d.leaf_height_mm)
                 for d in design.doors
-                if d.mechanism != "lift-off"
+                if d.mechanism != "lift-off-vhb"
             )
             / 1000.0
         )
@@ -467,8 +479,12 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         notes.append(f"Tool-free roof access in ~{roof_remove_s:.0f} s ({roof_fasteners} latches).")
     if variant.side_access == "bifold-printed-track":
         notes.append("Printed bifold tracks add ~300 parts, M4 steel tapping, and tight alignment tolerances.")
-    elif variant.side_access == "lift-off-panels":
-        notes.append("Lift-off panels eliminate side hinges/tracks and require zero swing radius.")
+    elif variant.side_access == "sliding-exterior":
+        notes.append("Exterior 1D sliding doors need ~45 mm projection (zero swing clearance, zero lifting, zero Lexan holes).")
+    elif variant.side_access == "lift-off-framed":
+        notes.append("Alum-framed lift-off doors use FSP08 rubber + T-slot handles (zero Lexan holes, zero swing space).")
+    elif variant.side_access == "lift-off-vhb":
+        notes.append("3M VHB edge-pull lift-off sheets weigh ~4.6 kg with zero holes in the Lexan and zero swing space.")
     if variant.front_doors == "glass-4mm-inset":
         notes.append("Tempered glass cannot be trimmed on site; requires exact pre-order tolerance.")
 
@@ -773,10 +789,12 @@ def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
         add_mod("Use 3030 + upright 3060 header", "frame_profile", "3060-headers", frame_profile="3060-headers")
     if variant.joinery != "cbr-plus-gussets":
         add_mod("Add CJP3030L corner gussets", "joinery", "cbr-plus-gussets", joinery="cbr-plus-gussets")
-    if variant.side_access != "lift-off-panels":
-        add_mod("Switch side/rear to lift-off panels", "side_access", "lift-off-panels", side_access="lift-off-panels")
-    if variant.side_access != "swing-doors":
-        add_mod("Switch side/rear to swing doors", "side_access", "swing-doors", side_access="swing-doors")
+    if variant.side_access != "sliding-exterior":
+        add_mod("Switch side/rear to exterior sliding doors", "side_access", "sliding-exterior", side_access="sliding-exterior")
+    if variant.side_access != "lift-off-framed":
+        add_mod("Switch side/rear to alum-framed lift-off", "side_access", "lift-off-framed", side_access="lift-off-framed")
+    if variant.side_access != "lift-off-vhb":
+        add_mod("Switch side/rear to 3M VHB lift-off", "side_access", "lift-off-vhb", side_access="lift-off-vhb")
     if variant.front_doors != "polycarb-5mm-inset":
         add_mod("Switch front glazing to 5 mm polycarbonate", "front_doors", "polycarb-5mm-inset", front_doors="polycarb-5mm-inset")
     if variant.hinge_class != "metal-heavy-duty":

@@ -27,14 +27,73 @@ PRESET_VARIANTS: list[VariantSpec] = [
         include_shear_walls=False,
     ),
     VariantSpec(
+        id="hybrid-3060-sliding",
+        name="3060 Frame · Exterior Sliding Doors · 3-Panel Roof (1080mm)",
+        description=(
+            "Zero outward swing clearance & zero lifting: 30×60 primary posts & headers, "
+            "CJP3030L corner gussets + 9 mm birch shear walls, aluminium-framed 1D exterior "
+            "sliding doors on left-rear and back-right (zero Lexan holes, slides cleanly over "
+            "fixed wall bays), 5 mm polycarbonate front doors, 3-panel clamped roof, overhead boom."
+        ),
+        dimensions=EnclosureDimensions(height_mm=1080.0),
+        frame_profile="3060-full",
+        joinery="cbr-plus-gussets",
+        front_doors="polycarb-5mm-inset",
+        side_access="sliding-exterior",
+        roof_style="three-panel-clamped",
+        wall_material="plywood-9mm",
+        hose_system="overhead-boom",
+        hinge_class="metal-heavy-duty",
+        include_shear_walls=True,
+    ),
+    VariantSpec(
+        id="hybrid-3060-liftoff-framed",
+        name="3060 Frame · Alum-Framed Lift-Off Doors · 3-Panel Roof (1080mm)",
+        description=(
+            "Zero-drill framed removable doors: 30×60 frame + gussets + 9 mm shear walls, "
+            "left-rear and back-right Lexan panes captured in 30×30 aluminium perimeter frames "
+            "with FSP08 rubber (handles bolt to T-slots, zero holes in Lexan), bottom drop-in "
+            "resting channel, quarter-turn latches, 3-panel clamped roof, overhead boom."
+        ),
+        dimensions=EnclosureDimensions(height_mm=1080.0),
+        frame_profile="3060-full",
+        joinery="cbr-plus-gussets",
+        front_doors="polycarb-5mm-inset",
+        side_access="lift-off-framed",
+        roof_style="three-panel-clamped",
+        wall_material="plywood-9mm",
+        hose_system="overhead-boom",
+        hinge_class="metal-heavy-duty",
+        include_shear_walls=True,
+    ),
+    VariantSpec(
+        id="hybrid-3060-liftoff-vhb",
+        name="3060 Frame · 3M VHB Edge-Pull Lift-Off · 3-Panel Roof (1080mm)",
+        description=(
+            "Lightest & cheapest zero-drill lift-off: 30×60 frame + gussets + 9 mm shear walls, "
+            "frameless 4 mm Lexan sheets (~4.6 kg) resting in bottom U-channels with 3M VHB "
+            "aluminium J-edge pulls (zero holes in Lexan) and frame-mounted turn-button clamps, "
+            "5 mm polycarb front doors, 3-panel clamped roof, overhead boom."
+        ),
+        dimensions=EnclosureDimensions(height_mm=1080.0),
+        frame_profile="3060-full",
+        joinery="cbr-plus-gussets",
+        front_doors="polycarb-5mm-inset",
+        side_access="lift-off-vhb",
+        roof_style="three-panel-clamped",
+        wall_material="plywood-9mm",
+        hose_system="overhead-boom",
+        hinge_class="metal-heavy-duty",
+        include_shear_walls=True,
+    ),
+    VariantSpec(
         id="stiff-3030-gusset-swing",
         name="Stiff 3030 + Gussets · Swing Doors · Polycarb · Boom (1080mm)",
         description=(
-            "Balanced candidate: affordable 30×30 frame + upright 30×60 front header, "
-            "upgraded with CJP3030L steel corner gussets and structural 9 mm birch "
-            "plywood shear walls, heavy-duty metal hinges, lightweight 5 mm polycarbonate "
-            "front doors, simple outward swing side/rear doors (eliminating 300+ bifold "
-            "parts), 3-panel toggle-clamped roof, and 1080 mm height with overhead hose boom."
+            "Affordable 30×30 frame + upright 30×60 front header, CJP3030L corner gussets + "
+            "9 mm birch shear walls, heavy-duty metal hinges, 5 mm polycarbonate front doors, "
+            "simple outward swing side/rear doors (if aisle space allows), 3-panel clamped roof, "
+            "and 1080 mm height with overhead hose boom."
         ),
         dimensions=EnclosureDimensions(height_mm=1080.0),
         frame_profile="3060-headers",
@@ -49,19 +108,18 @@ PRESET_VARIANTS: list[VariantSpec] = [
     ),
     VariantSpec(
         id="heavy-4040-swing",
-        name="Heavy 4040 Frame · Gussets · Metal Hinges · XY Hose (1120mm)",
+        name="Heavy 4040 Frame · Sliding Doors · Metal Hinges · XY Hose (1120mm)",
         description=(
             "Maximum structural stiffness benchmark: full 40×40 extrusion frame, "
-            "heavy 4040 brackets + gusset plates + 12 mm birch shear walls, heavy-duty "
-            "metal hinges, 5 mm polycarbonate front doors, simple swing access doors, "
-            "3-panel toggle-clamped roof, and 1120 mm height with frame-supported XY "
-            "linear hose suspension (PR #23 top pick)."
+            "heavy 4040 brackets + gusset plates + 12 mm birch shear walls, exterior 1D "
+            "sliding side/rear doors, 5 mm polycarbonate front doors on metal hinges, "
+            "3-panel toggle-clamped roof, and 1120 mm height with XY linear hose suspension."
         ),
         dimensions=EnclosureDimensions(height_mm=1120.0),
         frame_profile="4040",
         joinery="heavy-gussets-and-shear",
         front_doors="polycarb-5mm-inset",
-        side_access="swing-doors",
+        side_access="sliding-exterior",
         roof_style="three-panel-clamped",
         wall_material="plywood-12mm",
         hose_system="xy-trolley",
@@ -69,39 +127,18 @@ PRESET_VARIANTS: list[VariantSpec] = [
         include_shear_walls=True,
     ),
     VariantSpec(
-        id="hybrid-3060-lift-off",
-        name="3060 Frame · Lift-Off Side Panels · 2-Panel Roof (1080mm)",
-        description=(
-            "Simplest assembly & zero side swing clearance: 30×60 primary posts and "
-            "headers with corner gussets + 9 mm shear panels, tool-free quarter-turn "
-            "lift-off panels on left-rear and back-right (zero tracks, zero side hinges), "
-            "5 mm polycarbonate front doors, 2-panel hinged roof, and overhead boom."
-        ),
-        dimensions=EnclosureDimensions(height_mm=1080.0),
-        frame_profile="3060-full",
-        joinery="cbr-plus-gussets",
-        front_doors="polycarb-5mm-inset",
-        side_access="lift-off-panels",
-        roof_style="two-panel-hinged",
-        wall_material="plywood-9mm",
-        hose_system="overhead-boom",
-        hinge_class="metal-heavy-duty",
-        include_shear_walls=True,
-    ),
-    VariantSpec(
         id="budget-plywood-hybrid",
-        name="Budget 3030 + 12mm Shear Box · Lift-Off · Boom (1060mm)",
+        name="Budget 3030 + 12mm Shear Box · 3M VHB Lift-Off · Boom (1060mm)",
         description=(
-            "Best solidity-per-euro candidate: economical 30×30 frame everywhere "
-            "stiffened primarily by 12 mm birch plywood structural shear walls + "
-            "corner gussets, 5 mm polycarbonate front doors on metal hinges, lift-off "
-            "side/rear service panels, 3-panel clamped roof, and overhead hose boom."
+            "Tests pure 30×30 frame stiffened by 12 mm birch plywood shear walls + "
+            "3M VHB lift-off side/rear doors — demonstrates why an upright 30×60 front "
+            "header is still required to prevent 4.3 mm front beam sag."
         ),
         dimensions=EnclosureDimensions(height_mm=1060.0),
         frame_profile="3030",
         joinery="heavy-gussets-and-shear",
         front_doors="polycarb-5mm-inset",
-        side_access="lift-off-panels",
+        side_access="lift-off-vhb",
         roof_style="three-panel-clamped",
         wall_material="plywood-12mm",
         hose_system="overhead-boom",
@@ -130,16 +167,16 @@ PRESET_VARIANTS: list[VariantSpec] = [
     ),
     VariantSpec(
         id="compact-900-warning",
-        name="Compact 900mm Test · Stiff 3030 · Boom (Headroom A/B)",
+        name="Compact 900mm Test · 3060 Sliding · Boom (Headroom A/B)",
         description=(
-            "Identical to Stiff 3030 Gusset Swing except height stays at 900 mm — "
+            "Same stiff zero-clearance sliding design at 900 mm height — "
             "explicitly demonstrates the PR #23 hose headroom/kink failure vs 1080 mm."
         ),
         dimensions=EnclosureDimensions(height_mm=900.0),
         frame_profile="3060-headers",
         joinery="cbr-plus-gussets",
         front_doors="polycarb-5mm-inset",
-        side_access="swing-doors",
+        side_access="sliding-exterior",
         roof_style="three-panel-clamped",
         wall_material="plywood-9mm",
         hose_system="overhead-boom",

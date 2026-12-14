@@ -28,7 +28,7 @@ def main() -> None:
     sub.add_parser("benchmark", help="Run full FEA + MuJoCo + BOM A/B benchmark across presets")
 
     p_exp = sub.add_parser("export", help="Export quotation pack, STEP, DXF, CSV, guide & report")
-    p_exp.add_argument("--variant", default="hybrid-3060-lift-off")
+    p_exp.add_argument("--variant", default="hybrid-3060-sliding")
     p_exp.add_argument("--out", default="artifacts")
 
     args = parser.parse_args()

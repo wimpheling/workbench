@@ -19,7 +19,13 @@ CheckStatus = Literal["pass", "fail", "warn"]
 FrameProfileChoice = Literal["3030", "3060-headers", "3060-full", "4040"]
 JoineryChoice = Literal["cbr-brackets", "cbr-plus-gussets", "heavy-gussets-and-shear"]
 FrontDoorChoice = Literal["glass-4mm-inset", "polycarb-5mm-inset", "polycarb-6mm-mullion"]
-SideAccessChoice = Literal["bifold-printed-track", "swing-doors", "lift-off-panels"]
+SideAccessChoice = Literal[
+    "bifold-printed-track",
+    "swing-doors",
+    "lift-off-framed",
+    "lift-off-vhb",
+    "sliding-exterior",
+]
 RoofStyleChoice = Literal[
     "six-panel-bolted", "four-panel-clamped", "three-panel-clamped", "two-panel-hinged"
 ]
@@ -195,7 +201,7 @@ class DoorMechanism(BaseModel):
     id: str
     name: str
     side: Literal["front-left", "front-right", "left-rear", "back-right"]
-    mechanism: Literal["swing", "bifold-track", "lift-off"]
+    mechanism: Literal["swing", "bifold-track", "lift-off-framed", "lift-off-vhb", "sliding-exterior"]
     hinge_pivot_mm: tuple[float, float, float]
     hinge_axis: tuple[float, float, float] = (0.0, 0.0, 1.0)
     open_angle_deg: float = 100.0

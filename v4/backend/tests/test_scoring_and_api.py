@@ -45,7 +45,7 @@ def test_ablation_study_identifies_shear_walls_as_top_racking_fix():
 
 
 def test_exports_parse_independently_including_step_and_zip():
-    ev = evaluate_variant(get_preset_by_id("hybrid-3060-lift-off"))
+    ev = evaluate_variant(get_preset_by_id("hybrid-3060-sliding"))
 
     bom_csv = export_bom_csv(ev)
     assert "AST03006006" in bom_csv
@@ -98,9 +98,14 @@ def test_fastapi_endpoints_and_validation():
     presets = r_vars.json()["presets"]
     assert len(presets) >= 6
 
-    r_eval = client.get("/api/evaluate/hybrid-3060-lift-off")
+    r_eval = client.get("/api/evaluate/hybrid-3060-sliding")
     assert r_eval.status_code == 200
     assert r_eval.json()["scorecard"]["all_hard_passed"] is True
+
+    for vid in ("hybrid-3060-liftoff-framed", "hybrid-3060-liftoff-vhb", "hybrid-3060-sliding"):
+        rv = client.get(f"/api/evaluate/{vid}")
+        assert rv.status_code == 200
+        assert rv.json()["scorecard"]["all_hard_passed"] is True
 
     r_abl = client.post("/api/evals/ablations", json=presets[0])
     assert r_abl.status_code == 200

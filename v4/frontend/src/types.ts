@@ -36,7 +36,12 @@ export interface VariantSpec {
   frame_profile: "3030" | "3060-headers" | "3060-full" | "4040";
   joinery: "cbr-brackets" | "cbr-plus-gussets" | "heavy-gussets-and-shear";
   front_doors: "glass-4mm-inset" | "polycarb-5mm-inset" | "polycarb-6mm-mullion";
-  side_access: "bifold-printed-track" | "swing-doors" | "lift-off-panels";
+  side_access:
+    | "bifold-printed-track"
+    | "swing-doors"
+    | "lift-off-framed"
+    | "lift-off-vhb"
+    | "sliding-exterior";
   roof_style:
     | "six-panel-bolted"
     | "four-panel-clamped"
@@ -89,7 +94,12 @@ export interface DoorMechanism {
   id: string;
   name: string;
   side: "front-left" | "front-right" | "left-rear" | "back-right";
-  mechanism: "swing" | "bifold-track" | "lift-off";
+  mechanism:
+    | "swing"
+    | "bifold-track"
+    | "lift-off-framed"
+    | "lift-off-vhb"
+    | "sliding-exterior";
   hinge_pivot_mm: [number, number, number];
   open_angle_deg: number;
   swing_sign: -1 | 1;

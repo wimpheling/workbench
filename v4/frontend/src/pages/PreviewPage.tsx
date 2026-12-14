@@ -172,7 +172,7 @@ export default function PreviewPage(props: PreviewPageProps) {
     ) {
       const opened: Record<string, number> = {};
       for (const d of activeEval().design.doors) {
-        opened[d.id] = d.mechanism === "lift-off" ? 0 : d.open_angle_deg;
+        opened[d.id] = d.mechanism === "swing" || d.mechanism === "bifold-track" ? d.open_angle_deg : 0;
       }
       setDoorAngles(opened);
     }
@@ -435,7 +435,11 @@ export default function PreviewPage(props: PreviewPageProps) {
 
           <For each={activeEval().design.doors}>
             {(d) => {
-              const maxSlider = d.mechanism === "lift-off" ? 100 : d.open_angle_deg;
+              const isPct =
+                d.mechanism === "lift-off-framed" ||
+                d.mechanism === "lift-off-vhb" ||
+                d.mechanism === "sliding-exterior";
+              const maxSlider = isPct ? 100 : d.open_angle_deg;
               const val = () => Math.round(doorAngles()[d.id] ?? 0);
               return (
                 <div class="slider-row">
@@ -453,7 +457,7 @@ export default function PreviewPage(props: PreviewPageProps) {
                     onInput={(e) => setSingleDoor(d.id, Number(e.currentTarget.value))}
                   />
                   <span class="mono" style={{ "text-align": "right" }}>
-                    {d.mechanism === "lift-off" ? `${val()}%` : `${val()}°`}
+                    {isPct ? `${val()}%` : `${val()}°`}
                   </span>
                 </div>
               );

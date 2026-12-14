@@ -490,7 +490,7 @@ def _compute_door_sag(
     joints_by_id = {j.id: j for j in design.joints}
 
     for d in design.doors:
-        if d.mechanism == "lift-off":
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "sliding-exterior"):
             results.append(
                 DoorSagResult(
                     door_id=d.id,
@@ -735,7 +735,7 @@ def run_fea(design: DesignGraph) -> FeaReport:
     # Doors open cantilever load case
     F_doors = F_grav.copy()
     for d in design.doors:
-        if d.mechanism == "lift-off":
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "sliding-exterior"):
             continue
         m_eff = d.leaf_mass_kg + 0.55 * d.secondary_mass_kg
         arm = d.leaf_width_mm * 0.5

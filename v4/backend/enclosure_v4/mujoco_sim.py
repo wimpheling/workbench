@@ -285,7 +285,7 @@ def _sim_stability(design: DesignGraph) -> StabilityTest:
 
     shift_x, shift_y = 0.0, 0.0
     for d in design.doors:
-        if d.mechanism == "lift-off":
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "sliding-exterior"):
             continue
         dm = d.leaf_mass_kg + d.secondary_mass_kg
         arm = d.leaf_width_mm / 2000.0
@@ -583,6 +583,87 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     )
 
 
+def _sim_sliding_door(door: DoorMechanism) -> tuple[DoorDynamicTest, list[tuple[float, float]]]:
+    """Simulate a 1D exterior V-wheel sliding door in MuJoCo (nominal + 2 mm rail misalignment)."""
+    w = door.leaf_width_mm / 1000.0
+    h = door.leaf_height_mm / 1000.0
+    m = max(1.0, door.leaf_mass_kg)
+    travel_m = max(0.55, w - 0.04)
+
+    def _run_slide(fric_n: float) -> tuple[float, float, float, list[tuple[float, float]], list[float], list[float]]:
+        xml = f"""
+        <mujoco model="slide_{door.id}">
+          <compiler angle="radian"/>
+          <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast"/>
+          <worldbody>
+            <body name="door" pos="0 0 0">
+              <joint name="j_slide" type="slide" axis="1 0 0" limited="true"
+                     range="0 {travel_m + 0.01:.4f}" damping="2.5" frictionloss="{fric_n:.4f}"/>
+              <geom type="box" size="{w/2:.4f} 0.015 {h/2:.4f}" mass="{m:.4f}"/>
+            </body>
+          </worldbody>
+          <actuator>
+            <motor name="pull" joint="j_slide" gear="1" ctrlrange="-45 45"/>
+          </actuator>
+        </mujoco>
+        """
+        model = mujoco.MjModel.from_xml_string(xml)
+        data = mujoco.MjData(model)
+        peak_f = 0.0
+        steady: list[float] = []
+        traj: list[tuple[float, float]] = []
+        ang_trace: list[float] = []
+        force_trace: list[float] = []
+
+        for step in range(320):
+            t_s = step * model.opt.timestep
+            frac = min(1.0, t_s / 1.3)
+            x_ref = travel_m * (3 * frac**2 - 2 * frac**3)
+            x = float(data.qpos[0])
+            xd = float(data.qvel[0])
+            f_cmd = 65.0 * (x_ref - x) - 10.0 * xd
+            f_cmd = max(-45.0, min(45.0, f_cmd))
+            data.ctrl[0] = f_cmd
+            mujoco.mj_step(model, data)
+            pull = abs(f_cmd)
+            peak_f = max(peak_f, pull)
+            if 0.3 <= frac <= 0.85:
+                steady.append(pull)
+            if step % 16 == 0:
+                pct = round(100.0 * float(data.qpos[0]) / travel_m, 1)
+                traj.append((round(t_s, 3), pct))
+                ang_trace.append(pct)
+                force_trace.append(round(pull, 2))
+
+        achieved_pct = 100.0 * float(data.qpos[0]) / travel_m
+        return achieved_pct, peak_f, float(np.mean(steady)) if steady else peak_f, traj, ang_trace, force_trace
+
+    # Typical POM/steel V-wheel rolling friction ~0.04*mg + brush seal drag ~3.5 N
+    nom_fric = 0.04 * m * 9.81 + 3.5
+    achieved, peak_f, steady_f, traj, a_tr, f_tr = _run_slide(nom_fric)
+    _, misalign_f, _, _, _, _ = _run_slide(nom_fric + 3.2)
+
+    jammed = achieved < 90.0
+    return (
+        DoorDynamicTest(
+            door_id=door.id,
+            mechanism="sliding-exterior",
+            target_angle_deg=100.0,
+            achieved_angle_deg=round(achieved, 1),
+            peak_pull_force_n=round(peak_f, 1),
+            steady_pull_force_n=round(steady_f, 1),
+            misaligned_2mm_peak_force_n=round(misalign_f, 1),
+            jammed=jammed,
+            jam_risk_score=round(min(1.0, peak_f / 45.0), 3),
+            hinge_peak_reaction_n=round(m * 9.81, 1),
+            angle_trace_deg=a_tr,
+            force_trace_n=f_tr,
+            note=f"Smooth 1D exterior slide ({peak_f:.1f} N pull, zero outward swing space, zero lifting).",
+        ),
+        traj,
+    )
+
+
 def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
     """Execute full MuJoCo physics test suite (doors, stability, hose sweep)."""
     t0 = time.perf_counter()
@@ -594,12 +675,17 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
 
     for d in design.doors:
         sag = sag_by_id[d.id]
-        if d.mechanism == "lift-off":
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb"):
             lift_n = round(d.leaf_mass_kg * 9.81, 1)
+            label = (
+                "Alum-framed zero-drill lift-off"
+                if d.mechanism == "lift-off-framed"
+                else "3M VHB edge-pull zero-drill lift-off"
+            )
             door_tests.append(
                 DoorDynamicTest(
                     door_id=d.id,
-                    mechanism="lift-off",
+                    mechanism=d.mechanism,
                     target_angle_deg=0.0,
                     achieved_angle_deg=0.0,
                     peak_pull_force_n=lift_n,
@@ -608,11 +694,14 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
                     jammed=False,
                     jam_risk_score=0.0,
                     hinge_peak_reaction_n=0.0,
-                    note=f"Tool-free lift-off panel ({d.leaf_mass_kg:.1f} kg, {lift_n:.0f} N lift, zero swing space).",
+                    note=f"{label} ({d.leaf_mass_kg:.1f} kg, {lift_n:.0f} N lift, zero swing space, zero Lexan holes).",
                 )
             )
-            # Animate lift-off panel pulling cleanly outward (0 -> 100%) during Play Doors
             door_trajs_a[d.id] = [(round(i * 0.1, 2), round((i / 19.0) * 100.0, 1)) for i in range(20)]
+        elif d.mechanism == "sliding-exterior":
+            res, traj = _sim_sliding_door(d)
+            door_tests.append(res)
+            door_trajs_a[d.id] = traj
         elif d.mechanism == "bifold-track":
             res, traj = _sim_bifold_door(d, sag)
             door_tests.append(res)
@@ -650,7 +739,10 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
     hose_test = _sim_hose_routing(design)
 
     any_jammed = any(dt.jammed for dt in door_tests)
-    max_pull = max((dt.peak_pull_force_n for dt in door_tests if dt.mechanism != "lift-off"), default=0.0)
+    max_pull = max(
+        (dt.peak_pull_force_n for dt in door_tests if dt.mechanism not in ("lift-off-framed", "lift-off-vhb")),
+        default=0.0,
+    )
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
     return MujocoReport(

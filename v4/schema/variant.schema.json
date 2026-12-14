@@ -173,7 +173,9 @@
       "enum": [
         "bifold-printed-track",
         "swing-doors",
-        "lift-off-panels"
+        "lift-off-framed",
+        "lift-off-vhb",
+        "sliding-exterior"
       ],
       "title": "Side Access",
       "type": "string"

@@ -86,7 +86,7 @@ def test_3030_front_beam_sags_more_than_upright_3060():
 
 
 def test_extended_load_cases_modal_shapes_and_sensitivity():
-    fea = run_fea(compile_variant(get_preset_by_id("hybrid-3060-lift-off")))
+    fea = run_fea(compile_variant(get_preset_by_id("hybrid-3060-sliding")))
     lc_ids = {lc.id for lc in fea.load_cases}
     assert "vacuum-suction-400pa" in lc_ids
     assert "door-handle-abuse-100n" in lc_ids
