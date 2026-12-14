@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import { downloadExport } from "../api";
-import type { VariantEvaluation } from "../types";
+import { downloadExport, type ExportFormat } from "../api";
+import type { BomLineItem, VariantEvaluation } from "../types";
 
 export interface BomPageProps {
   evaluation: VariantEvaluation;
@@ -9,7 +9,8 @@ export interface BomPageProps {
 export default function BomPage(props: BomPageProps) {
   const [search, setSearch] = createSignal("");
   const [categoryFilter, setCategoryFilter] = createSignal("all");
-  const [viewMode, setViewMode] = createSignal<"bom" | "cutlist">("bom");
+  const [groupBySupplier, setGroupBySupplier] = createSignal(false);
+  const [viewMode, setViewMode] = createSignal<"bom" | "cutlist" | "assembly">("bom");
   const [exporting, setExporting] = createSignal<string | null>(null);
 
   const categories = createMemo(() => {
@@ -32,11 +33,25 @@ export default function BomPage(props: BomPageProps) {
     });
   });
 
+  const groupedBySupplier = createMemo(() => {
+    const map = new Map<string, BomLineItem[]>();
+    for (const line of filteredLines()) {
+      const list = map.get(line.supplier) ?? [];
+      list.push(line);
+      map.set(line.supplier, list);
+    }
+    return Array.from(map.entries()).sort(
+      (a, b) =>
+        b[1].reduce((s, x) => s + x.total_price_eur.nominal, 0) -
+        a[1].reduce((s, x) => s + x.total_price_eur.nominal, 0)
+    );
+  });
+
   const maxCatCost = createMemo(() =>
     Math.max(1, ...Object.values(props.evaluation.bom.cost_by_category_eur))
   );
 
-  async function handleExport(fmt: "bom.csv" | "cutlist.csv" | "panels.dxf" | "report.json") {
+  async function handleExport(fmt: ExportFormat) {
     try {
       setExporting(fmt);
       await downloadExport(fmt, props.evaluation.design.variant);
@@ -88,44 +103,58 @@ export default function BomPage(props: BomPageProps) {
           </div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-label">Sourced Cost Confidence</div>
+          <div class="kpi-label">Sourced Cost Share</div>
           <div class="kpi-value">{props.evaluation.bom.verified_cost_share_pct}%</div>
           <div class="kpi-sub">Verified + datasheet-backed €</div>
         </div>
       </div>
 
-      {/* Cost breakdown by category */}
+      {/* Cost breakdown + Export Actions */}
       <div class="card" style={{ "margin-bottom": "14px" }}>
         <div class="card-header">
-          <h3 class="card-title">Cost Breakdown by Category (€ Nominal)</h3>
+          <h3 class="card-title">Cost Breakdown & Fabrication Exports</h3>
           <div style={{ display: "flex", gap: "6px", "flex-wrap": "wrap" }}>
             <button
-              class="btn"
+              class="btn primary"
               disabled={exporting() !== null}
-              onClick={() => handleExport("bom.csv")}
+              onClick={() => handleExport("pack.zip")}
             >
-              Export BOM CSV
+              {exporting() === "pack.zip" ? "Building ZIP..." : "Download Quotation Pack (.zip)"}
             </button>
             <button
               class="btn"
               disabled={exporting() !== null}
-              onClick={() => handleExport("cutlist.csv")}
+              onClick={() => handleExport("assembly.step")}
             >
-              Export Cut List CSV
+              3D STEP (.step)
             </button>
             <button
               class="btn"
               disabled={exporting() !== null}
               onClick={() => handleExport("panels.dxf")}
             >
-              Export 1:1 Panels DXF
+              1:1 DXF (.dxf)
             </button>
             <button
               class="btn"
               disabled={exporting() !== null}
-              onClick={() => handleExport("report.json")}
+              onClick={() => handleExport("bom.csv")}
             >
-              Full JSON Report
+              BOM (.csv)
+            </button>
+            <button
+              class="btn"
+              disabled={exporting() !== null}
+              onClick={() => handleExport("cutlist.csv")}
+            >
+              Cut List (.csv)
+            </button>
+            <button
+              class="btn"
+              disabled={exporting() !== null}
+              onClick={() => handleExport("guide.md")}
+            >
+              Dossier (.md)
             </button>
           </div>
         </div>
@@ -163,9 +192,7 @@ export default function BomPage(props: BomPageProps) {
             <Show when={props.evaluation.mountability.onsite_ops_list.length > 0}>
               <li>
                 On-site prep / special operations:{" "}
-                <span class="mono">
-                  {props.evaluation.mountability.onsite_ops_list.join(", ")}
-                </span>
+                <span class="mono">{props.evaluation.mountability.onsite_ops_list.join(", ")}</span>
               </li>
             </Show>
           </ul>
@@ -188,10 +215,22 @@ export default function BomPage(props: BomPageProps) {
             Cut List ({props.evaluation.design.beams.length} bars ·{" "}
             {props.evaluation.design.panels.length} panels)
           </button>
+          <button
+            class={`btn ${viewMode() === "assembly" ? "primary" : ""}`}
+            onClick={() => setViewMode("assembly")}
+          >
+            Assembly Guide ({props.evaluation.bom.assembly_steps.length} steps)
+          </button>
         </div>
 
         <Show when={viewMode() === "bom"}>
-          <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap" }}>
+          <div style={{ display: "flex", gap: "8px", "flex-wrap": "wrap", "align-items": "center" }}>
+            <button
+              class={`btn ${groupBySupplier() ? "active" : ""}`}
+              onClick={() => setGroupBySupplier((v) => !v)}
+            >
+              {groupBySupplier() ? "Grouped by Supplier" : "Group by Supplier"}
+            </button>
             <input
               type="text"
               placeholder="Search SKU, supplier, part..."
@@ -214,69 +253,129 @@ export default function BomPage(props: BomPageProps) {
         </Show>
       </div>
 
-      {/* BOM Table */}
+      {/* BOM Table (Flat or Grouped by Supplier) */}
       <Show when={viewMode() === "bom"}>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Item & Code</th>
-                <th>Category</th>
-                <th>Supplier</th>
-                <th class="num">Qty</th>
-                <th class="num">Size / Mass</th>
-                <th class="num">Min €</th>
-                <th class="num">Nominal €</th>
-                <th class="num">Max €</th>
-                <th>Provenance</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={filteredLines()}>
-                {(line) => (
+        <Show
+          when={groupBySupplier()}
+          fallback={
+            <div class="table-scroll">
+              <table>
+                <thead>
                   <tr>
-                    <td>
-                      <div style={{ "font-weight": 600 }}>{line.name}</div>
-                      <div class="mono" style={{ "font-size": "11px", color: "var(--muted)" }}>
-                        {line.product_code}
-                        {line.notes ? ` · ${line.notes}` : ""}
-                      </div>
-                    </td>
-                    <td style={{ "text-transform": "capitalize" }}>{line.category}</td>
-                    <td style={{ color: "var(--muted)" }}>{line.supplier}</td>
-                    <td class="num">
-                      {line.quantity} {line.unit}
-                    </td>
-                    <td class="num">
-                      {line.total_length_m > 0
-                        ? `${line.total_length_m} m`
-                        : line.total_area_m2 > 0
-                          ? `${line.total_area_m2} m²`
-                          : "—"}
-                      <div style={{ "font-size": "11px", color: "var(--muted)" }}>
-                        {line.mass_kg} kg
-                      </div>
-                    </td>
-                    <td class="num" style={{ color: "var(--muted)" }}>
-                      €{line.total_price_eur.min.toFixed(0)}
-                    </td>
-                    <td class="num">
-                      <strong>€{line.total_price_eur.nominal.toFixed(0)}</strong>
-                    </td>
-                    <td class="num" style={{ color: "var(--muted)" }}>
-                      €{line.total_price_eur.max.toFixed(0)}
-                    </td>
-                    <td>
-                      <span class={`pill ${provPillClass(line.provenance)}`}>
-                        {line.provenance}
-                      </span>
-                    </td>
+                    <th>Item & Code</th>
+                    <th>Category</th>
+                    <th>Supplier</th>
+                    <th class="num">Qty</th>
+                    <th class="num">Size / Mass</th>
+                    <th class="num">Min €</th>
+                    <th class="num">Nominal €</th>
+                    <th class="num">Max €</th>
+                    <th>Provenance</th>
                   </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  <For each={filteredLines()}>
+                    {(line) => (
+                      <tr>
+                        <td>
+                          <div style={{ "font-weight": 600 }}>{line.name}</div>
+                          <div class="mono" style={{ "font-size": "11px", color: "var(--muted)" }}>
+                            {line.product_code}
+                            {line.notes ? ` · ${line.notes}` : ""}
+                          </div>
+                        </td>
+                        <td style={{ "text-transform": "capitalize" }}>{line.category}</td>
+                        <td style={{ color: "var(--muted)" }}>{line.supplier}</td>
+                        <td class="num">
+                          {line.quantity} {line.unit}
+                        </td>
+                        <td class="num">
+                          {line.total_length_m > 0
+                            ? `${line.total_length_m} m`
+                            : line.total_area_m2 > 0
+                              ? `${line.total_area_m2} m²`
+                              : "—"}
+                          <div style={{ "font-size": "11px", color: "var(--muted)" }}>
+                            {line.mass_kg} kg
+                          </div>
+                        </td>
+                        <td class="num" style={{ color: "var(--muted)" }}>
+                          €{line.total_price_eur.min.toFixed(0)}
+                        </td>
+                        <td class="num">
+                          <strong>€{line.total_price_eur.nominal.toFixed(0)}</strong>
+                        </td>
+                        <td class="num" style={{ color: "var(--muted)" }}>
+                          €{line.total_price_eur.max.toFixed(0)}
+                        </td>
+                        <td>
+                          <span class={`pill ${provPillClass(line.provenance)}`}>
+                            {line.provenance}
+                          </span>
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          }
+        >
+          <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
+            <For each={groupedBySupplier()}>
+              {([supplier, items]) => {
+                const subNom = items.reduce((s, x) => s + x.total_price_eur.nominal, 0);
+                const subMin = items.reduce((s, x) => s + x.total_price_eur.min, 0);
+                const subMax = items.reduce((s, x) => s + x.total_price_eur.max, 0);
+                return (
+                  <div class="card">
+                    <div class="card-header">
+                      <h3 class="card-title">{supplier}</h3>
+                      <span class="pill info">
+                        €{subNom.toFixed(0)} (€{subMin.toFixed(0)}–€{subMax.toFixed(0)}) ·{" "}
+                        {items.length} line(s)
+                      </span>
+                    </div>
+                    <div class="table-scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Item</th>
+                            <th>Code</th>
+                            <th class="num">Qty</th>
+                            <th class="num">Nominal €</th>
+                            <th>Provenance</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={items}>
+                            {(line) => (
+                              <tr>
+                                <td>{line.name}</td>
+                                <td class="mono">{line.product_code}</td>
+                                <td class="num">
+                                  {line.quantity} {line.unit}
+                                </td>
+                                <td class="num">
+                                  <strong>€{line.total_price_eur.nominal.toFixed(0)}</strong>
+                                </td>
+                                <td>
+                                  <span class={`pill ${provPillClass(line.provenance)}`}>
+                                    {line.provenance}
+                                  </span>
+                                </td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
       </Show>
 
       {/* Cut List Table */}
@@ -328,6 +427,32 @@ export default function BomPage(props: BomPageProps) {
               </For>
             </tbody>
           </table>
+        </div>
+      </Show>
+
+      {/* Dynamic Assembly Guide */}
+      <Show when={viewMode() === "assembly"}>
+        <div class="assembly-grid">
+          <For each={props.evaluation.bom.assembly_steps}>
+            {(step) => (
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">
+                    Step {step.step_number}: {step.title}
+                  </h3>
+                  <span class="pill info">
+                    ~{step.estimated_minutes} min · {step.people_required}p
+                  </span>
+                </div>
+                <p style={{ margin: "0 0 8px", color: "var(--text)", "line-height": 1.5 }}>
+                  {step.details}
+                </p>
+                <div style={{ "font-size": "11px", color: "var(--muted)" }}>
+                  Tools: <span class="mono">{step.tools.join(" · ")}</span>
+                </div>
+              </div>
+            )}
+          </For>
         </div>
       </Show>
     </div>

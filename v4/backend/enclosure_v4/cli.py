@@ -5,7 +5,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .exports import export_bom_csv, export_cutlist_csv, export_panels_dxf, write_json_schemas
+from .exports import (
+    export_assembly_step,
+    export_bom_csv,
+    export_cutlist_csv,
+    export_fabrication_guide_md,
+    export_panels_dxf,
+    export_quotation_pack_zip,
+    write_json_schemas,
+)
 from .scoring import compare_variants, evaluate_variant
 from .variants import get_preset_by_id, get_preset_variants
 
@@ -19,7 +27,7 @@ def main() -> None:
 
     sub.add_parser("benchmark", help="Run full FEA + MuJoCo + BOM A/B benchmark across presets")
 
-    p_exp = sub.add_parser("export", help="Export BOM, cut list, DXF, and report for one variant")
+    p_exp = sub.add_parser("export", help="Export quotation pack, STEP, DXF, CSV, guide & report")
     p_exp.add_argument("--variant", default="hybrid-3060-lift-off")
     p_exp.add_argument("--out", default="artifacts")
 
@@ -50,7 +58,10 @@ def main() -> None:
         (out / "bom.csv").write_text(export_bom_csv(ev), encoding="utf-8")
         (out / "cutlist.csv").write_text(export_cutlist_csv(ev), encoding="utf-8")
         (out / "panels.dxf").write_bytes(export_panels_dxf(ev))
+        (out / "assembly.step").write_bytes(export_assembly_step(ev))
+        (out / "fabrication-guide.md").write_text(export_fabrication_guide_md(ev), encoding="utf-8")
         (out / "report.json").write_text(ev.model_dump_json(indent=2), encoding="utf-8")
+        (out / "quotation-pack.zip").write_bytes(export_quotation_pack_zip(ev))
         print(f"Exported {args.variant} (rev {ev.design.revision}) to {out}")
 
 

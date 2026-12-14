@@ -611,3 +611,36 @@ tr.selected-row td {
   color: #fca5a5;
   margin-bottom: 14px;
 }
+
+.part-inspector {
+  position: absolute;
+  bottom: 62px;
+  left: 12px;
+  max-width: 380px;
+  background: rgba(11, 16, 24, 0.92);
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  padding: 10px 12px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.weights-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.weights-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assembly-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+}

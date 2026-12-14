@@ -1,5 +1,47 @@
 {
   "$defs": {
+    "AssemblyStep": {
+      "description": "Generated workshop assembly/commissioning step for a variant.",
+      "properties": {
+        "step_number": {
+          "title": "Step Number",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "estimated_minutes": {
+          "title": "Estimated Minutes",
+          "type": "integer"
+        },
+        "people_required": {
+          "default": 1,
+          "title": "People Required",
+          "type": "integer"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "details": {
+          "title": "Details",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_number",
+        "title",
+        "estimated_minutes",
+        "tools",
+        "details"
+      ],
+      "title": "AssemblyStep",
+      "type": "object"
+    },
     "BeamMember": {
       "description": "1D structural beam/extrusion member between two nodes.",
       "properties": {
@@ -183,7 +225,7 @@
       "type": "object"
     },
     "BomReport": {
-      "description": "Full BOM and cost range breakdown.",
+      "description": "Full BOM, cost range breakdown, and assembly sequence.",
       "properties": {
         "lines": {
           "items": {
@@ -202,6 +244,13 @@
           "title": "Cost By Category Eur",
           "type": "object"
         },
+        "cost_by_supplier_eur": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Cost By Supplier Eur",
+          "type": "object"
+        },
         "total_mass_kg": {
           "title": "Total Mass Kg",
           "type": "number"
@@ -209,6 +258,13 @@
         "verified_cost_share_pct": {
           "title": "Verified Cost Share Pct",
           "type": "number"
+        },
+        "assembly_steps": {
+          "items": {
+            "$ref": "#/$defs/AssemblyStep"
+          },
+          "title": "Assembly Steps",
+          "type": "array"
         }
       },
       "required": [
@@ -225,7 +281,7 @@
       "description": "Compiled, deterministic engineering representation of a VariantSpec.",
       "properties": {
         "schema_version": {
-          "default": "4.0.0",
+          "default": "4.1.0",
           "title": "Schema Version",
           "type": "string"
         },
@@ -281,6 +337,9 @@
         "hose": {
           "$ref": "#/$defs/HoseRouteSpec"
         },
+        "clearance": {
+          "$ref": "#/$defs/GeometryClearanceReport"
+        },
         "total_mass_kg": {
           "title": "Total Mass Kg",
           "type": "number"
@@ -313,6 +372,7 @@
         "doors",
         "visual_parts",
         "hose",
+        "clearance",
         "total_mass_kg",
         "center_of_mass_mm"
       ],
@@ -346,6 +406,11 @@
           "title": "Steady Pull Force N",
           "type": "number"
         },
+        "misaligned_2mm_peak_force_n": {
+          "default": 0.0,
+          "title": "Misaligned 2Mm Peak Force N",
+          "type": "number"
+        },
         "jammed": {
           "title": "Jammed",
           "type": "boolean"
@@ -359,6 +424,20 @@
         "hinge_peak_reaction_n": {
           "title": "Hinge Peak Reaction N",
           "type": "number"
+        },
+        "angle_trace_deg": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Angle Trace Deg",
+          "type": "array"
+        },
+        "force_trace_n": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Force Trace N",
+          "type": "array"
         },
         "note": {
           "default": "",
@@ -726,7 +805,7 @@
       "description": "Complete structural FEA report including uncertainty sweeps & modal analysis.",
       "properties": {
         "solver": {
-          "default": "3D-Timoshenko-SemiRigid-DirectStiffness-v4",
+          "default": "3D-Timoshenko-SemiRigid-DirectStiffness-v4.1",
           "title": "Solver",
           "type": "string"
         },
@@ -755,6 +834,20 @@
           "title": "Panel Flex",
           "type": "array"
         },
+        "modal_modes": {
+          "items": {
+            "$ref": "#/$defs/ModalMode"
+          },
+          "title": "Modal Modes",
+          "type": "array"
+        },
+        "sensitivity": {
+          "items": {
+            "$ref": "#/$defs/UncertaintySensitivityItem"
+          },
+          "title": "Sensitivity",
+          "type": "array"
+        },
         "first_modal_freq_hz": {
           "title": "First Modal Freq Hz",
           "type": "number"
@@ -777,6 +870,16 @@
         },
         "nominal_front_sag_mm": {
           "title": "Nominal Front Sag Mm",
+          "type": "number"
+        },
+        "vacuum_400pa_max_panel_sag_mm": {
+          "default": 0.0,
+          "title": "Vacuum 400Pa Max Panel Sag Mm",
+          "type": "number"
+        },
+        "min_column_buckling_sf": {
+          "default": 25.0,
+          "title": "Min Column Buckling Sf",
           "type": "number"
         },
         "worst_door_sag_mm": {
@@ -823,6 +926,82 @@
         "structural_safety_factor"
       ],
       "title": "FeaReport",
+      "type": "object"
+    },
+    "GeometryClearanceReport": {
+      "description": "Geometric clearance, workpiece loading, airflow inlet, and collision screening.",
+      "properties": {
+        "workpiece_loading_ok": {
+          "title": "Workpiece Loading Ok",
+          "type": "boolean"
+        },
+        "front_aperture_width_mm": {
+          "title": "Front Aperture Width Mm",
+          "type": "number"
+        },
+        "front_aperture_height_mm": {
+          "title": "Front Aperture Height Mm",
+          "type": "number"
+        },
+        "loading_margin_width_mm": {
+          "title": "Loading Margin Width Mm",
+          "type": "number"
+        },
+        "loading_margin_height_mm": {
+          "title": "Loading Margin Height Mm",
+          "type": "number"
+        },
+        "swept_door_collision_free": {
+          "title": "Swept Door Collision Free",
+          "type": "boolean"
+        },
+        "air_inlet_width_mm": {
+          "title": "Air Inlet Width Mm",
+          "type": "number"
+        },
+        "air_inlet_height_mm": {
+          "title": "Air Inlet Height Mm",
+          "type": "number"
+        },
+        "air_inlet_min_passage_mm2": {
+          "title": "Air Inlet Min Passage Mm2",
+          "type": "number"
+        },
+        "hose_cross_section_mm2": {
+          "title": "Hose Cross Section Mm2",
+          "type": "number"
+        },
+        "inlet_to_hose_ratio": {
+          "title": "Inlet To Hose Ratio",
+          "type": "number"
+        },
+        "right_wall_no_service_items": {
+          "title": "Right Wall No Service Items",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "workpiece_loading_ok",
+        "front_aperture_width_mm",
+        "front_aperture_height_mm",
+        "loading_margin_width_mm",
+        "loading_margin_height_mm",
+        "swept_door_collision_free",
+        "air_inlet_width_mm",
+        "air_inlet_height_mm",
+        "air_inlet_min_passage_mm2",
+        "hose_cross_section_mm2",
+        "inlet_to_hose_ratio",
+        "right_wall_no_service_items"
+      ],
+      "title": "GeometryClearanceReport",
       "type": "object"
     },
     "HoseDynamicTest": {
@@ -941,7 +1120,7 @@
           "type": "number"
         },
         "hose_bend_stiffness_nm_per_rad": {
-          "default": 0.45,
+          "default": 1.2,
           "title": "Hose Bend Stiffness Nm Per Rad",
           "type": "number"
         },
@@ -978,6 +1157,7 @@
             "dynamics",
             "geometry",
             "hose",
+            "airflow",
             "mounting",
             "budget"
           ],
@@ -1124,6 +1304,45 @@
       "title": "JointConnection",
       "type": "object"
     },
+    "JointLoadResult": {
+      "description": "Recovered end moment & shear on a structural joint.",
+      "properties": {
+        "joint_id": {
+          "title": "Joint Id",
+          "type": "string"
+        },
+        "catalog_id": {
+          "title": "Catalog Id",
+          "type": "string"
+        },
+        "node_id": {
+          "title": "Node Id",
+          "type": "string"
+        },
+        "moment_nm": {
+          "title": "Moment Nm",
+          "type": "number"
+        },
+        "shear_n": {
+          "title": "Shear N",
+          "type": "number"
+        },
+        "utilization": {
+          "title": "Utilization",
+          "type": "number"
+        }
+      },
+      "required": [
+        "joint_id",
+        "catalog_id",
+        "node_id",
+        "moment_nm",
+        "shear_n",
+        "utilization"
+      ],
+      "title": "JointLoadResult",
+      "type": "object"
+    },
     "LoadCaseResult": {
       "description": "Result of one 3D FEA static load case.",
       "properties": {
@@ -1200,12 +1419,39 @@
           "title": "Node Displacements Mm",
           "type": "object"
         },
+        "node_rotations_rad": {
+          "additionalProperties": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Node Rotations Rad",
+          "type": "object"
+        },
         "beam_utilizations": {
           "additionalProperties": {
             "type": "number"
           },
           "title": "Beam Utilizations",
           "type": "object"
+        },
+        "top_joint_loads": {
+          "items": {
+            "$ref": "#/$defs/JointLoadResult"
+          },
+          "title": "Top Joint Loads",
+          "type": "array"
         }
       },
       "required": [
@@ -1225,6 +1471,57 @@
         "beam_utilizations"
       ],
       "title": "LoadCaseResult",
+      "type": "object"
+    },
+    "ModalMode": {
+      "description": "3D structural vibration mode shape and frequency.",
+      "properties": {
+        "mode_index": {
+          "title": "Mode Index",
+          "type": "integer"
+        },
+        "freq_hz": {
+          "title": "Freq Hz",
+          "type": "number"
+        },
+        "dominant_axis": {
+          "enum": [
+            "X",
+            "Y",
+            "Z",
+            "torsion"
+          ],
+          "title": "Dominant Axis",
+          "type": "string"
+        },
+        "node_mode_shape": {
+          "additionalProperties": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Node Mode Shape",
+          "type": "object"
+        }
+      },
+      "required": [
+        "mode_index",
+        "freq_hz",
+        "dominant_axis",
+        "node_mode_shape"
+      ],
+      "title": "ModalMode",
       "type": "object"
     },
     "MountabilityReport": {
@@ -1560,6 +1857,11 @@
           "title": "Live Load Sag Mm",
           "type": "number"
         },
+        "vacuum_400pa_sag_mm": {
+          "default": 0.0,
+          "title": "Vacuum 400Pa Sag Mm",
+          "type": "number"
+        },
         "max_stress_mpa": {
           "title": "Max Stress Mpa",
           "type": "number"
@@ -1766,7 +2068,7 @@
       "type": "object"
     },
     "StabilityTest": {
-      "description": "MuJoCo whole-enclosure stability and tip-over test with all doors open.",
+      "description": "MuJoCo whole-enclosure stability, bump, and CNC E-stop impulse test.",
       "properties": {
         "all_doors_open_com_margin_mm": {
           "title": "All Doors Open Com Margin Mm",
@@ -1780,6 +2082,23 @@
           "title": "Max Tilt Under 150N Deg",
           "type": "number"
         },
+        "cnc_estop_impulse_n": {
+          "default": 180.0,
+          "title": "Cnc Estop Impulse N",
+          "type": "number"
+        },
+        "cnc_estop_tilt_deg": {
+          "default": 0.0,
+          "title": "Cnc Estop Tilt Deg",
+          "type": "number"
+        },
+        "stability_frames": {
+          "items": {
+            "$ref": "#/$defs/PhysicsFrame"
+          },
+          "title": "Stability Frames",
+          "type": "array"
+        },
         "stable": {
           "title": "Stable",
           "type": "boolean"
@@ -1792,6 +2111,65 @@
         "stable"
       ],
       "title": "StabilityTest",
+      "type": "object"
+    },
+    "UncertaintySensitivityItem": {
+      "description": "Sensitivity of a key output metric to an unconfirmed physical assumption.",
+      "properties": {
+        "assumption": {
+          "title": "Assumption",
+          "type": "string"
+        },
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "low_label": {
+          "title": "Low Label",
+          "type": "string"
+        },
+        "high_label": {
+          "title": "High Label",
+          "type": "string"
+        },
+        "low_value": {
+          "title": "Low Value",
+          "type": "number"
+        },
+        "nominal_value": {
+          "title": "Nominal Value",
+          "type": "number"
+        },
+        "high_value": {
+          "title": "High Value",
+          "type": "number"
+        },
+        "limit": {
+          "title": "Limit",
+          "type": "number"
+        },
+        "changes_pass_fail": {
+          "title": "Changes Pass Fail",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "assumption",
+        "metric",
+        "unit",
+        "low_label",
+        "high_label",
+        "low_value",
+        "nominal_value",
+        "high_value",
+        "limit",
+        "changes_pass_fail"
+      ],
+      "title": "UncertaintySensitivityItem",
       "type": "object"
     },
     "VariantEvaluation": {
@@ -1956,7 +2334,7 @@
       "type": "object"
     },
     "VisualPart": {
-      "description": "Lightweight box/cylinder primitive for interactive 3D viewport & export.",
+      "description": "Authoritative 3D primitive for viewport, picking, exploded view, and STEP export.",
       "properties": {
         "id": {
           "title": "Id",
@@ -1974,7 +2352,9 @@
             "hardware",
             "hose",
             "reference",
-            "printed"
+            "printed",
+            "electrical",
+            "airflow"
           ],
           "title": "Category",
           "type": "string"
@@ -2074,6 +2454,43 @@
           ],
           "default": null,
           "title": "Catalog Id"
+        },
+        "mass_kg": {
+          "default": 0.0,
+          "title": "Mass Kg",
+          "type": "number"
+        },
+        "provenance": {
+          "default": "datasheet-estimate",
+          "enum": [
+            "verified-spec",
+            "datasheet-estimate",
+            "assumed"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "explode_dir": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Explode Dir",
+          "type": "array"
         }
       },
       "required": [

@@ -1,9 +1,19 @@
 import type {
+  AblationImpact,
   ComparisonSummary,
   VariantEvaluation,
   VariantSpec,
   VariantsMetadata,
 } from "./types";
+
+export type ExportFormat =
+  | "bom.csv"
+  | "cutlist.csv"
+  | "panels.dxf"
+  | "assembly.step"
+  | "guide.md"
+  | "pack.zip"
+  | "report.json";
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -30,6 +40,14 @@ export async function evaluateVariantApi(spec: VariantSpec): Promise<VariantEval
   });
 }
 
+export async function fetchAblationsApi(spec: VariantSpec): Promise<AblationImpact[]> {
+  return jsonFetch<AblationImpact[]>("/api/evals/ablations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(spec),
+  });
+}
+
 export async function compareVariantsApi(variants: VariantSpec[]): Promise<ComparisonSummary> {
   return jsonFetch<ComparisonSummary>("/api/evals/compare", {
     method: "POST",
@@ -38,10 +56,7 @@ export async function compareVariantsApi(variants: VariantSpec[]): Promise<Compa
   });
 }
 
-export async function downloadExport(
-  fmt: "bom.csv" | "cutlist.csv" | "panels.dxf" | "report.json",
-  spec: VariantSpec
-): Promise<void> {
+export async function downloadExport(fmt: ExportFormat, spec: VariantSpec): Promise<void> {
   const res = await fetch(`/api/export/${fmt}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

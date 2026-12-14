@@ -20,7 +20,9 @@ FrameProfileChoice = Literal["3030", "3060-headers", "3060-full", "4040"]
 JoineryChoice = Literal["cbr-brackets", "cbr-plus-gussets", "heavy-gussets-and-shear"]
 FrontDoorChoice = Literal["glass-4mm-inset", "polycarb-5mm-inset", "polycarb-6mm-mullion"]
 SideAccessChoice = Literal["bifold-printed-track", "swing-doors", "lift-off-panels"]
-RoofStyleChoice = Literal["six-panel-bolted", "four-panel-clamped", "three-panel-clamped", "two-panel-hinged"]
+RoofStyleChoice = Literal[
+    "six-panel-bolted", "four-panel-clamped", "three-panel-clamped", "two-panel-hinged"
+]
 WallMaterialChoice = Literal["wood-6mm", "plywood-9mm", "plywood-12mm"]
 HoseSystemChoice = Literal["straight-placeholder", "overhead-boom", "xy-trolley"]
 HingeClassChoice = Literal["cfg-3030-pa6", "metal-heavy-duty"]
@@ -175,7 +177,9 @@ class JointConnection(BaseModel):
     catalog_id: str
     node_id: str
     member_ids: list[str]
-    kind: Literal["corner-bracket", "gusset-plate", "blind-connector", "hinge", "rail-adapter", "clamp"]
+    kind: Literal[
+        "corner-bracket", "gusset-plate", "blind-connector", "hinge", "rail-adapter", "clamp"
+    ]
     rotational_stiffness_nmm_per_rad: RangeValue
     max_moment_nmm: RangeValue
     max_shear_n: RangeValue
@@ -204,7 +208,7 @@ class DoorMechanism(BaseModel):
     hinge_count: int = 3
     hinge_catalog_id: str = "CFG3030"
     hinge_z_stations_mm: list[float] = Field(default_factory=list)
-    opening_order: int = 0  # 0 = independent, 1 = open first (front-right), 2 = open second
+    opening_order: int = 0
     part_ids_primary: list[str] = Field(default_factory=list)
     part_ids_secondary: list[str] = Field(default_factory=list)
     guide_header_member_id: str | None = None
@@ -214,7 +218,7 @@ class DoorMechanism(BaseModel):
 
 
 class VisualPart(BaseModel):
-    """Lightweight box/cylinder primitive for interactive 3D viewport & export."""
+    """Authoritative 3D primitive for viewport, picking, exploded view, and STEP export."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -228,6 +232,8 @@ class VisualPart(BaseModel):
         "hose",
         "reference",
         "printed",
+        "electrical",
+        "airflow",
     ]
     assembly: str
     center_mm: tuple[float, float, float]
@@ -238,6 +244,9 @@ class VisualPart(BaseModel):
     opacity: float = 1.0
     motion_group: str = "static"
     catalog_id: str | None = None
+    mass_kg: float = 0.0
+    provenance: Provenance = "datasheet-estimate"
+    explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 class HoseRouteSpec(BaseModel):
@@ -255,8 +264,28 @@ class HoseRouteSpec(BaseModel):
     min_bend_radius_mm: float
     required_loop_height_mm: float
     hose_mass_kg_per_m: float = 0.35
-    hose_bend_stiffness_nm_per_rad: float = 0.45
+    hose_bend_stiffness_nm_per_rad: float = 1.2
     estimated_total_length_mm: float = 2800.0
+
+
+class GeometryClearanceReport(BaseModel):
+    """Geometric clearance, workpiece loading, airflow inlet, and collision screening."""
+
+    model_config = ConfigDict(frozen=True)
+
+    workpiece_loading_ok: bool
+    front_aperture_width_mm: float
+    front_aperture_height_mm: float
+    loading_margin_width_mm: float
+    loading_margin_height_mm: float
+    swept_door_collision_free: bool
+    air_inlet_width_mm: float
+    air_inlet_height_mm: float
+    air_inlet_min_passage_mm2: float
+    hose_cross_section_mm2: float
+    inlet_to_hose_ratio: float
+    right_wall_no_service_items: bool
+    notes: list[str] = Field(default_factory=list)
 
 
 class DesignGraph(BaseModel):
@@ -264,7 +293,7 @@ class DesignGraph(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    schema_version: str = "4.0.0"
+    schema_version: str = "4.1.0"
     revision: str
     variant: VariantSpec
     nodes: list[Node3D]
@@ -274,6 +303,7 @@ class DesignGraph(BaseModel):
     doors: list[DoorMechanism]
     visual_parts: list[VisualPart]
     hose: HoseRouteSpec
+    clearance: GeometryClearanceReport
     total_mass_kg: float
     center_of_mass_mm: tuple[float, float, float]
 
@@ -281,6 +311,19 @@ class DesignGraph(BaseModel):
 # ---------------------------------------------------------------------------
 # Simulation, Invariant, BOM, Mountability & Evaluation Outputs
 # ---------------------------------------------------------------------------
+
+
+class JointLoadResult(BaseModel):
+    """Recovered end moment & shear on a structural joint."""
+
+    model_config = ConfigDict(frozen=True)
+
+    joint_id: str
+    catalog_id: str
+    node_id: str
+    moment_nm: float
+    shear_n: float
+    utilization: float
 
 
 class LoadCaseResult(BaseModel):
@@ -301,7 +344,20 @@ class LoadCaseResult(BaseModel):
     max_joint_utilization: float
     worst_joint_id: str
     node_displacements_mm: dict[str, tuple[float, float, float]]
+    node_rotations_rad: dict[str, tuple[float, float, float]] = Field(default_factory=dict)
     beam_utilizations: dict[str, float]
+    top_joint_loads: list[JointLoadResult] = Field(default_factory=list)
+
+
+class ModalMode(BaseModel):
+    """3D structural vibration mode shape and frequency."""
+
+    model_config = ConfigDict(frozen=True)
+
+    mode_index: int
+    freq_hz: float
+    dominant_axis: Literal["X", "Y", "Z", "torsion"]
+    node_mode_shape: dict[str, tuple[float, float, float]]
 
 
 class DoorSagResult(BaseModel):
@@ -330,8 +386,26 @@ class PanelFlexResult(BaseModel):
     thickness_mm: float
     gravity_sag_mm: float
     live_load_sag_mm: float
+    vacuum_400pa_sag_mm: float = 0.0
     max_stress_mpa: float
     utilization: float
+
+
+class UncertaintySensitivityItem(BaseModel):
+    """Sensitivity of a key output metric to an unconfirmed physical assumption."""
+
+    model_config = ConfigDict(frozen=True)
+
+    assumption: str
+    metric: str
+    unit: str
+    low_label: str
+    high_label: str
+    low_value: float
+    nominal_value: float
+    high_value: float
+    limit: float
+    changes_pass_fail: bool
 
 
 class FeaReport(BaseModel):
@@ -339,17 +413,21 @@ class FeaReport(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    solver: str = "3D-Timoshenko-SemiRigid-DirectStiffness-v4"
+    solver: str = "3D-Timoshenko-SemiRigid-DirectStiffness-v4.1"
     solve_time_ms: float
     load_cases: list[LoadCaseResult]
     door_sag: list[DoorSagResult]
     panel_flex: list[PanelFlexResult]
+    modal_modes: list[ModalMode] = Field(default_factory=list)
+    sensitivity: list[UncertaintySensitivityItem] = Field(default_factory=list)
     first_modal_freq_hz: float
     second_modal_freq_hz: float
     conservative_max_racking_mm: float
     nominal_max_racking_mm: float
     conservative_front_sag_mm: float
     nominal_front_sag_mm: float
+    vacuum_400pa_max_panel_sag_mm: float = 0.0
+    min_column_buckling_sf: float = 25.0
     worst_door_sag_mm: float
     worst_hinge_utilization: float
     worst_joint_utilization: float
@@ -383,9 +461,12 @@ class DoorDynamicTest(BaseModel):
     achieved_angle_deg: float
     peak_pull_force_n: float
     steady_pull_force_n: float
+    misaligned_2mm_peak_force_n: float = 0.0
     jammed: bool
     jam_risk_score: float = Field(ge=0.0, le=1.0)
     hinge_peak_reaction_n: float
+    angle_trace_deg: list[float] = Field(default_factory=list)
+    force_trace_n: list[float] = Field(default_factory=list)
     note: str = ""
 
 
@@ -405,13 +486,16 @@ class HoseDynamicTest(BaseModel):
 
 
 class StabilityTest(BaseModel):
-    """MuJoCo whole-enclosure stability and tip-over test with all doors open."""
+    """MuJoCo whole-enclosure stability, bump, and CNC E-stop impulse test."""
 
     model_config = ConfigDict(frozen=True)
 
     all_doors_open_com_margin_mm: float
     tip_over_push_force_n: float
     max_tilt_under_150n_deg: float
+    cnc_estop_impulse_n: float = 180.0
+    cnc_estop_tilt_deg: float = 0.0
+    stability_frames: list[PhysicsFrame] = Field(default_factory=list)
     stable: bool
 
 
@@ -438,7 +522,7 @@ class InvariantResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
-    category: Literal["structure", "dynamics", "geometry", "hose", "mounting", "budget"]
+    category: Literal["structure", "dynamics", "geometry", "hose", "airflow", "mounting", "budget"]
     severity: Severity
     status: CheckStatus
     title: str
@@ -472,16 +556,31 @@ class BomLineItem(BaseModel):
     notes: str = ""
 
 
+class AssemblyStep(BaseModel):
+    """Generated workshop assembly/commissioning step for a variant."""
+
+    model_config = ConfigDict(frozen=True)
+
+    step_number: int
+    title: str
+    estimated_minutes: int
+    people_required: int = 1
+    tools: list[str]
+    details: str
+
+
 class BomReport(BaseModel):
-    """Full BOM and cost range breakdown."""
+    """Full BOM, cost range breakdown, and assembly sequence."""
 
     model_config = ConfigDict(frozen=True)
 
     lines: list[BomLineItem]
     total_price_eur: RangeValue
     cost_by_category_eur: dict[str, float]
+    cost_by_supplier_eur: dict[str, float] = Field(default_factory=dict)
     total_mass_kg: float
     verified_cost_share_pct: float
+    assembly_steps: list[AssemblyStep] = Field(default_factory=list)
 
 
 class MountabilityReport(BaseModel):
@@ -531,6 +630,22 @@ class VariantEvaluation(BaseModel):
     mountability: MountabilityReport
     invariants: list[InvariantResult]
     scorecard: ScoreCard
+
+
+class AblationImpact(BaseModel):
+    """Single-factor what-if delta from toggling one design decision on a variant."""
+
+    model_config = ConfigDict(frozen=True)
+
+    change_label: str
+    field: str
+    new_value: str
+    delta_solidity: float
+    delta_mountability: float
+    delta_price_eur: float
+    delta_racking_mm: float
+    delta_hard_passed: int
+    all_hard_passed_after: bool
 
 
 class ComparisonSummary(BaseModel):

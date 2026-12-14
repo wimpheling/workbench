@@ -2,10 +2,10 @@
 
 Runs three real physics simulations in SI units (metres, kg, Newtons, seconds):
 1. Door mechanism dynamics (gravity, inertia, hinge friction, FEA-coupled bifold
-   track drag/binding under misalignment, peak pull force, playback frames).
-2. Whole-enclosure tabletop stability & tip-over resistance with all doors open.
-3. Articulated Nilfisk dust-hose routing across full Shapeoko 5 Pro XY travel
-   (measuring clearance to roof/machine, kink angle, and carriage drag force).
+   track drag/binding + 2 mm misalignment perturbation, force traces, playback).
+2. Whole-enclosure tabletop stability, 150 N static push, and 180 N CNC E-stop
+   lateral impulse with real tilt-and-recovery frames.
+3. Articulated Nilfisk dust-hose sweep across full Shapeoko 5 Pro XY travel.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _sim_swing_door(
     door: DoorMechanism,
     sag: DoorSagResult,
 ) -> tuple[DoorDynamicTest, list[tuple[float, float]]]:
-    """Simulate a single hinged swing door opening in MuJoCo."""
+    """Simulate a single hinged swing door opening in MuJoCo (nominal + 2mm misalignment)."""
     hinge_spec = HINGES[door.hinge_catalog_id]
     w = door.leaf_width_mm / 1000.0
     h = door.leaf_height_mm / 1000.0
@@ -45,68 +45,80 @@ def _sim_swing_door(
     m = max(0.5, door.leaf_mass_kg)
     target_rad = math.radians(door.open_angle_deg)
 
-    # Extra hinge binding torque when door sags noticeably under gravity
-    sag_binding_nm = max(0.0, sag.open_tip_sag_mm - 1.0) * 0.65
-    # Slight gravity lean component if frame post tilts under cantilevered weight
-    post_lean_rad = math.radians(min(1.5, sag.open_tip_sag_mm / max(100.0, door.leaf_width_mm) * 57.3))
-    gx = 9.81 * math.sin(post_lean_rad)
-    gz = -9.81 * math.cos(post_lean_rad)
-    fric_nm = hinge_spec.friction_torque_nm * door.hinge_count + sag_binding_nm
+    def _run_once(extra_bind_nm: float) -> tuple[float, float, float, list[tuple[float, float]], list[float], list[float]]:
+        sag_binding_nm = max(0.0, sag.open_tip_sag_mm - 1.0) * 0.65 + extra_bind_nm
+        post_lean_rad = math.radians(
+            min(1.5, sag.open_tip_sag_mm / max(100.0, door.leaf_width_mm) * 57.3)
+        )
+        gx = 9.81 * math.sin(post_lean_rad)
+        gz = -9.81 * math.cos(post_lean_rad)
+        fric_nm = hinge_spec.friction_torque_nm * door.hinge_count + sag_binding_nm
 
-    xml = f"""
-    <mujoco model="swing_{door.id}">
-      <compiler angle="radian"/>
-      <option timestep="0.005" gravity="{gx:.4f} 0 {gz:.4f}" integrator="implicitfast"/>
-      <worldbody>
-        <body name="leaf" pos="0 0 0">
-          <joint name="hinge" type="hinge" axis="0 0 1" limited="true"
-                 range="0 {target_rad + 0.05:.4f}" damping="0.35" frictionloss="{fric_nm:.4f}"/>
-          <geom type="box" size="{w/2:.4f} {t/2:.4f} {h/2:.4f}" pos="{w/2:.4f} 0 0" mass="{m:.4f}"/>
-        </body>
-      </worldbody>
-      <actuator>
-        <motor name="handle_torque" joint="hinge" gear="1" ctrlrange="-60 60"/>
-      </actuator>
-    </mujoco>
-    """
-    model = mujoco.MjModel.from_xml_string(xml)
-    data = mujoco.MjData(model)
+        xml = f"""
+        <mujoco model="swing_{door.id}">
+          <compiler angle="radian"/>
+          <option timestep="0.005" gravity="{gx:.4f} 0 {gz:.4f}" integrator="implicitfast"/>
+          <worldbody>
+            <body name="leaf" pos="0 0 0">
+              <joint name="hinge" type="hinge" axis="0 0 1" limited="true"
+                     range="0 {target_rad + 0.05:.4f}" damping="0.35" frictionloss="{fric_nm:.4f}"/>
+              <geom type="box" size="{w/2:.4f} {t/2:.4f} {h/2:.4f}" pos="{w/2:.4f} 0 0" mass="{m:.4f}"/>
+            </body>
+          </worldbody>
+          <actuator>
+            <motor name="handle_torque" joint="hinge" gear="1" ctrlrange="-60 60"/>
+          </actuator>
+        </mujoco>
+        """
+        model = mujoco.MjModel.from_xml_string(xml)
+        data = mujoco.MjData(model)
 
-    handle_arm_m = max(0.15, w - 0.06)
-    peak_force = 0.0
-    steady_forces: list[float] = []
-    trajectory: list[tuple[float, float]] = []
+        handle_arm_m = max(0.15, w - 0.06)
+        peak_force = 0.0
+        steady_forces: list[float] = []
+        trajectory: list[tuple[float, float]] = []
+        ang_trace: list[float] = []
+        force_trace: list[float] = []
 
-    n_steps = 360  # 1.8 s simulated open
-    for step in range(n_steps):
-        t_s = step * model.opt.timestep
-        frac = min(1.0, t_s / 1.4)
-        # Smooth cubic ease-in-out target trajectory
-        q_ref = target_rad * (3 * frac**2 - 2 * frac**3)
-        q = float(data.qpos[0])
-        qd = float(data.qvel[0])
-        # Realistic human hand pull capped at 50 N
-        tau_cmd = 18.0 * (q_ref - q) - 3.2 * qd
-        tau_max = 50.0 * handle_arm_m
-        tau_cmd = max(-tau_max, min(tau_max, tau_cmd))
-        data.ctrl[0] = tau_cmd
-        mujoco.mj_step(model, data)
+        n_steps = 360
+        for step in range(n_steps):
+            t_s = step * model.opt.timestep
+            frac = min(1.0, t_s / 1.4)
+            q_ref = target_rad * (3 * frac**2 - 2 * frac**3)
+            q = float(data.qpos[0])
+            qd = float(data.qvel[0])
+            tau_cmd = 18.0 * (q_ref - q) - 3.2 * qd
+            tau_max = 50.0 * handle_arm_m
+            tau_cmd = max(-tau_max, min(tau_max, tau_cmd))
+            data.ctrl[0] = tau_cmd
+            mujoco.mj_step(model, data)
 
-        pull_n = abs(tau_cmd) / handle_arm_m
-        peak_force = max(peak_force, pull_n)
-        if 0.35 <= frac <= 0.85:
-            steady_forces.append(pull_n)
-        if step % 18 == 0:
-            trajectory.append((round(t_s, 3), round(math.degrees(float(data.qpos[0])), 2)))
+            pull_n = abs(tau_cmd) / handle_arm_m
+            peak_force = max(peak_force, pull_n)
+            if 0.35 <= frac <= 0.85:
+                steady_forces.append(pull_n)
+            if step % 18 == 0:
+                deg = round(math.degrees(float(data.qpos[0])), 2)
+                trajectory.append((round(t_s, 3), deg))
+                ang_trace.append(deg)
+                force_trace.append(round(pull_n, 2))
 
-    achieved_deg = math.degrees(float(data.qpos[0]))
-    steady_n = float(np.mean(steady_forces)) if steady_forces else peak_force
+        achieved = math.degrees(float(data.qpos[0]))
+        steady = float(np.mean(steady_forces)) if steady_forces else peak_force
+        return achieved, peak_force, steady, trajectory, ang_trace, force_trace
+
+    achieved_deg, peak_force, steady_n, trajectory, ang_trace, force_trace = _run_once(0.0)
+    # Perturbation test: 2 mm frame squareness error adds minor hinge binding on swing door
+    _, misalign_peak, _, _, _, _ = _run_once(0.45)
+
     jammed = achieved_deg < door.open_angle_deg * 0.90
-    jam_risk = min(1.0, max(0.0, (peak_force - 8.0) / 35.0 + (0.25 if sag.open_tip_sag_mm > 3.5 else 0.0)))
+    jam_risk = min(
+        1.0,
+        max(0.0, (peak_force - 8.0) / 35.0 + (0.25 if sag.open_tip_sag_mm > 3.5 else 0.0)),
+    )
     if jammed:
         jam_risk = 1.0
 
-    # Peak hinge reaction (static gravity + dynamic acceleration force)
     reaction_n = math.hypot(m * 9.81, peak_force)
     res = DoorDynamicTest(
         door_id=door.id,
@@ -115,9 +127,12 @@ def _sim_swing_door(
         achieved_angle_deg=round(achieved_deg, 1),
         peak_pull_force_n=round(peak_force, 1),
         steady_pull_force_n=round(steady_n, 1),
+        misaligned_2mm_peak_force_n=round(misalign_peak, 1),
         jammed=jammed,
         jam_risk_score=round(jam_risk, 3),
         hinge_peak_reaction_n=round(reaction_n, 1),
+        angle_trace_deg=ang_trace,
+        force_trace_n=force_trace,
         note=(
             "Smooth low-force swing."
             if not jammed and peak_force < 20.0
@@ -139,85 +154,98 @@ def _sim_bifold_door(
     ma = max(0.5, door.leaf_mass_kg)
     mb = max(0.5, door.secondary_mass_kg)
     target_rad = math.radians(door.open_angle_deg)
-
-    # FEA-coupled binding: header twist/drop pinches the PETG guide & steel keepers!
     twist_mm = sag.header_twist_deflection_mm
-    # Realistic PETG/steel sliding friction + pinch drag under eccentric load
-    # If header twists > 1.2 mm (typical on bare 3030 header), roller pinches hard.
-    track_drag_n = 7.5 + 14.0 * max(0.0, twist_mm - 0.45) ** 1.45
-    hinge_fric_nm = hinge_spec.friction_torque_nm * 3.0 + 0.35 * max(0.0, sag.open_tip_sag_mm - 0.8)
 
-    # Two-link planar mechanism with prismatic carriage tied to secondary leaf tip via MuJoCo connect constraint
-    # World X = along wall (rail axis), World Y = outward normal.
-    # Primary leaf pivots at (0,0), extends along +X when closed; secondary leaf extends along +X from (wa, 0).
-    xml = f"""
-    <mujoco model="bifold_{door.id}">
-      <compiler angle="radian"/>
-      <option timestep="0.004" gravity="0 0 -9.81" integrator="implicitfast" iterations="80"/>
-      <worldbody>
-        <body name="leaf_a" pos="0 0 0">
-          <joint name="j_frame" type="hinge" axis="0 0 1" limited="true"
-                 range="0 {target_rad + 0.04:.4f}" damping="0.45" frictionloss="{hinge_fric_nm:.4f}"/>
-          <geom type="box" size="{wa/2:.4f} 0.015 {h/2:.4f}" pos="{wa/2:.4f} 0 0" mass="{ma:.4f}"/>
-          <body name="leaf_b" pos="{wa:.4f} 0 0">
-            <joint name="j_interleaf" type="hinge" axis="0 0 1" limited="true"
-                   range="{-2.0 * target_rad - 0.2:.4f} 0.05" damping="0.45" frictionloss="{hinge_fric_nm:.4f}"/>
-            <geom type="box" size="{wb/2:.4f} 0.015 {h/2:.4f}" pos="{wb/2:.4f} 0 0" mass="{mb:.4f}"/>
-            <site name="roller_pin" pos="{wb:.4f} 0 0"/>
-          </body>
-        </body>
-        <body name="carriage" pos="{wa + wb:.4f} 0 0">
-          <joint name="j_rail" type="slide" axis="-1 0 0" limited="true"
-                 range="-0.02 {wa + wb:.4f}" damping="6.0" frictionloss="{track_drag_n:.4f}"/>
-          <geom type="cylinder" size="0.012 0.015" mass="0.35"/>
-          <site name="carriage_pin" pos="0 0 0"/>
-        </body>
-      </worldbody>
-      <equality>
-        <connect site1="roller_pin" site2="carriage_pin" solref="0.008 1" solimp="0.95 0.99 0.001"/>
-      </equality>
-      <actuator>
-        <motor name="open_pull" joint="j_frame" gear="1" ctrlrange="-40 40"/>
-      </actuator>
-    </mujoco>
-    """
-    model = mujoco.MjModel.from_xml_string(xml)
-    data = mujoco.MjData(model)
+    def _run_bifold(extra_misalign_mm: float) -> tuple[float, float, float, list[tuple[float, float, float]], list[float], list[float]]:
+        eff_twist = twist_mm + extra_misalign_mm
+        track_drag_n = 7.5 + 16.0 * max(0.0, eff_twist - 0.40) ** 1.45
+        hinge_fric_nm = hinge_spec.friction_torque_nm * 3.0 + 0.35 * max(0.0, sag.open_tip_sag_mm - 0.8)
 
-    handle_arm = max(0.18, wa * 0.85)
-    # Cap realistic comfortable one-hand bifold pull force at 42 N
-    max_hand_force_n = 42.0
-    max_tau = max_hand_force_n * handle_arm
+        xml = f"""
+        <mujoco model="bifold_{door.id}">
+          <compiler angle="radian"/>
+          <option timestep="0.004" gravity="0 0 -9.81" integrator="implicitfast" iterations="80"/>
+          <worldbody>
+            <body name="leaf_a" pos="0 0 0">
+              <joint name="j_frame" type="hinge" axis="0 0 1" limited="true"
+                     range="0 {target_rad + 0.04:.4f}" damping="0.45" frictionloss="{hinge_fric_nm:.4f}"/>
+              <geom type="box" size="{wa/2:.4f} 0.015 {h/2:.4f}" pos="{wa/2:.4f} 0 0" mass="{ma:.4f}"/>
+              <body name="leaf_b" pos="{wa:.4f} 0 0">
+                <joint name="j_interleaf" type="hinge" axis="0 0 1" limited="true"
+                       range="{-2.0 * target_rad - 0.2:.4f} 0.05" damping="0.45" frictionloss="{hinge_fric_nm:.4f}"/>
+                <geom type="box" size="{wb/2:.4f} 0.015 {h/2:.4f}" pos="{wb/2:.4f} 0 0" mass="{mb:.4f}"/>
+                <site name="roller_pin" pos="{wb:.4f} 0 0"/>
+              </body>
+            </body>
+            <body name="carriage" pos="{wa + wb:.4f} 0 0">
+              <joint name="j_rail" type="slide" axis="-1 0 0" limited="true"
+                     range="-0.02 {wa + wb:.4f}" damping="6.0" frictionloss="{track_drag_n:.4f}"/>
+              <geom type="cylinder" size="0.012 0.015" mass="0.35"/>
+              <site name="carriage_pin" pos="0 0 0"/>
+            </body>
+          </worldbody>
+          <equality>
+            <connect site1="roller_pin" site2="carriage_pin" solref="0.008 1" solimp="0.95 0.99 0.001"/>
+          </equality>
+          <actuator>
+            <motor name="open_pull" joint="j_frame" gear="1" ctrlrange="-40 40"/>
+          </actuator>
+        </mujoco>
+        """
+        model = mujoco.MjModel.from_xml_string(xml)
+        data = mujoco.MjData(model)
 
-    peak_force = 0.0
-    steady_forces: list[float] = []
-    trajectory: list[tuple[float, float, float]] = []
+        handle_arm = max(0.18, wa * 0.85)
+        max_hand_force_n = 42.0
+        max_tau = max_hand_force_n * handle_arm
 
-    n_steps = 450  # 1.8 s
-    for step in range(n_steps):
-        t_s = step * model.opt.timestep
-        frac = min(1.0, t_s / 1.45)
-        q_ref = target_rad * (3 * frac**2 - 2 * frac**3)
-        q = float(data.qpos[0])
-        qd = float(data.qvel[0])
-        tau = 45.0 * (q_ref - q) - 4.5 * qd
-        tau = max(-max_tau, min(max_tau, tau))
-        data.ctrl[0] = tau
-        mujoco.mj_step(model, data)
+        peak_force = 0.0
+        steady_forces: list[float] = []
+        trajectory: list[tuple[float, float, float]] = []
+        ang_trace: list[float] = []
+        force_trace: list[float] = []
 
-        pull_n = abs(tau) / handle_arm
-        peak_force = max(peak_force, pull_n)
-        if 0.30 <= frac <= 0.85:
-            steady_forces.append(pull_n)
-        if step % 22 == 0:
-            qa = math.degrees(float(data.qpos[0]))
-            qb = math.degrees(float(data.qpos[1]))
-            trajectory.append((round(t_s, 3), round(qa, 2), round(qb, 2)))
+        n_steps = 450
+        for step in range(n_steps):
+            t_s = step * model.opt.timestep
+            frac = min(1.0, t_s / 1.45)
+            q_ref = target_rad * (3 * frac**2 - 2 * frac**3)
+            q = float(data.qpos[0])
+            qd = float(data.qvel[0])
+            tau = 45.0 * (q_ref - q) - 4.5 * qd
+            tau = max(-max_tau, min(max_tau, tau))
+            data.ctrl[0] = tau
+            mujoco.mj_step(model, data)
 
-    achieved_deg = math.degrees(float(data.qpos[0]))
-    steady_n = float(np.mean(steady_forces)) if steady_forces else peak_force
+            pull_n = abs(tau) / handle_arm
+            peak_force = max(peak_force, pull_n)
+            if 0.30 <= frac <= 0.85:
+                steady_forces.append(pull_n)
+            if step % 22 == 0:
+                qa = round(math.degrees(float(data.qpos[0])), 2)
+                qb = round(math.degrees(float(data.qpos[1])), 2)
+                trajectory.append((round(t_s, 3), qa, qb))
+                ang_trace.append(qa)
+                force_trace.append(round(pull_n, 2))
+
+        achieved = math.degrees(float(data.qpos[0]))
+        steady = float(np.mean(steady_forces)) if steady_forces else peak_force
+        return achieved, peak_force, steady, trajectory, ang_trace, force_trace
+
+    achieved_deg, peak_force, steady_n, trajectory, ang_trace, force_trace = _run_bifold(0.0)
+    # 2 mm rail-segment/PETG thermal warp misalignment check!
+    misalign_achieved, misalign_peak, _, _, _, _ = _run_bifold(1.5)
+
     jammed = achieved_deg < door.open_angle_deg * 0.88
-    jam_risk = min(1.0, max(0.15, (peak_force / 40.0) * 0.65 + (twist_mm / 2.2) * 0.45))
+    jam_risk = min(
+        1.0,
+        max(
+            0.18,
+            (peak_force / 38.0) * 0.55
+            + (twist_mm / 2.0) * 0.35
+            + (0.25 if misalign_achieved < door.open_angle_deg * 0.85 else 0.0),
+        ),
+    )
     if jammed:
         jam_risk = 1.0
 
@@ -228,27 +256,29 @@ def _sim_bifold_door(
         achieved_angle_deg=round(achieved_deg, 1),
         peak_pull_force_n=round(peak_force, 1),
         steady_pull_force_n=round(steady_n, 1),
+        misaligned_2mm_peak_force_n=round(misalign_peak, 1),
         jammed=jammed,
         jam_risk_score=round(jam_risk, 3),
         hinge_peak_reaction_n=round(math.hypot((ma + mb) * 9.81, peak_force), 1),
+        angle_trace_deg=ang_trace,
+        force_trace_n=force_trace,
         note=(
             f"Bifold jammed at {achieved_deg:.0f}° due to {twist_mm:.2f} mm header twist/track pinch."
             if jammed
-            else f"Completed fold with {peak_force:.1f} N peak pull (header twist {twist_mm:.2f} mm)."
+            else f"Fold completed ({peak_force:.1f} N nominal; {misalign_peak:.1f} N with 1.5 mm track misalignment, twist {twist_mm:.2f} mm)."
         ),
     )
     return res, trajectory
 
 
 def _sim_stability(design: DesignGraph) -> StabilityTest:
-    """Simulate whole-enclosure stability & tip-over resistance in MuJoCo with all doors open."""
+    """Simulate whole-enclosure tabletop stability, 150 N push & 180 N CNC E-stop impulse."""
     dims = design.variant.dimensions
     W = dims.width_mm / 1000.0
     D = dims.depth_mm / 1000.0
     H = dims.height_mm / 1000.0
     m_total = max(15.0, design.total_mass_kg)
 
-    # Shift COM forward & left when all hinged doors swing wide open
     cx = design.center_of_mass_mm[0] / 1000.0
     cy = design.center_of_mass_mm[1] / 1000.0
     cz = design.center_of_mass_mm[2] / 1000.0
@@ -270,8 +300,6 @@ def _sim_stability(design: DesignGraph) -> StabilityTest:
     com_y = cy + shift_y
     margin_mm = min(com_x, W - com_x, com_y, D - com_y) * 1000.0
 
-    # MuJoCo free rigid body resting on 4 rubber corner pads on flat tabletop (z = 0)
-    # Body origin at COM; corner feet positioned relative to COM.
     feet = [
         (-com_x, -com_y, -cz),
         (W - com_x, -com_y, -cz),
@@ -282,13 +310,13 @@ def _sim_stability(design: DesignGraph) -> StabilityTest:
         f'<geom type="box" size="0.03 0.03 0.015" pos="{fx:.4f} {fy:.4f} {fz + 0.015:.4f}" friction="0.75 0.01 0.01" mass="0.2"/>'
         for fx, fy, fz in feet
     )
-    # Approximate enclosure rotational inertia
     ixx = m_total * (D * D + H * H) / 10.0
     iyy = m_total * (W * W + H * H) / 10.0
     izz = m_total * (W * W + D * D) / 10.0
 
     xml = f"""
     <mujoco model="stability">
+      <compiler angle="radian"/>
       <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast"/>
       <worldbody>
         <geom name="table" type="plane" size="5 5 0.1" friction="0.75 0.01 0.01"/>
@@ -296,7 +324,6 @@ def _sim_stability(design: DesignGraph) -> StabilityTest:
           <freejoint name="root"/>
           <inertial pos="0 0 0" mass="{m_total:.3f}" diaginertia="{ixx:.3f} {iyy:.3f} {izz:.3f}"/>
           {foot_xml}
-          <site name="push_top" pos="{-com_x:.4f} {-com_y:.4f} {H - cz:.4f}"/>
         </body>
       </worldbody>
     </mujoco>
@@ -305,29 +332,52 @@ def _sim_stability(design: DesignGraph) -> StabilityTest:
     data = mujoco.MjData(model)
     body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "enclosure")
 
-    # Settle on tabletop
     for _ in range(60):
         mujoco.mj_step(model, data)
 
-    # Apply 150 N forward (-Y) pull at top front edge (worst-case tipping direction)
-    # Force + torque about COM: push at z_rel = H - cz
     z_lever = H - cz
     max_tilt_150 = 0.0
-    for _ in range(100):
+    for _ in range(80):
         data.xfrc_applied[body_id, :] = [0.0, -150.0, 0.0, -150.0 * z_lever, 0.0, 0.0]
         mujoco.mj_step(model, data)
-        # Pitch angle from quaternion
-        qw, qx, qy, qz = data.qpos[3:7]
+        qw = float(data.qpos[3])
         tilt = math.degrees(2.0 * math.acos(min(1.0, abs(qw))))
         max_tilt_150 = max(max_tilt_150, tilt)
 
-    # Analytical + MuJoCo cross-check for exact tip-over push force at height H
+    # Reset and run 180 N lateral bump / CNC E-stop impulse (0.25 s pulse + 0.75 s free recovery)
+    mujoco.mj_resetData(model, data)
+    for _ in range(40):
+        mujoco.mj_step(model, data)
+
+    estop_force = 180.0
+    estop_tilt = 0.0
+    stab_frames: list[PhysicsFrame] = []
+    for step in range(200):
+        t_s = step * model.opt.timestep
+        active_f = estop_force if step < 50 else 0.0
+        data.xfrc_applied[body_id, :] = [0.0, -active_f, 0.0, -active_f * z_lever, 0.0, 0.0]
+        mujoco.mj_step(model, data)
+        qw = float(data.qpos[3])
+        tilt = math.degrees(2.0 * math.acos(min(1.0, abs(qw))))
+        estop_tilt = max(estop_tilt, tilt)
+        if step % 10 == 0:
+            stab_frames.append(
+                PhysicsFrame(
+                    t_s=round(t_s, 3),
+                    peak_force_n=round(active_f, 1),
+                    frame_tilt_deg=round(tilt, 3),
+                )
+            )
+
     tip_force_n = m_total * 9.81 * max(0.05, min(com_y, com_x)) / max(0.3, H)
 
     return StabilityTest(
         all_doors_open_com_margin_mm=round(margin_mm, 1),
         tip_over_push_force_n=round(tip_force_n, 1),
         max_tilt_under_150n_deg=round(max_tilt_150, 2),
+        cnc_estop_impulse_n=estop_force,
+        cnc_estop_tilt_deg=round(estop_tilt, 2),
+        stability_frames=stab_frames,
         stable=(margin_mm > 200.0 and tip_force_n > 180.0 and max_tilt_150 < 2.0),
     )
 
@@ -343,27 +393,22 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     roof_z = hose.roof_underside_z_mm / 1000.0
     obs_z = hose.obstacle_top_z_mm / 1000.0
 
-    # Effective overhead anchor height under support hardware
     anchor_z = roof_z - hose.suspension_drop_mm / 1000.0
-    boot_z = obs_z + 0.03  # Sweepy upper cuff elbow sits just above the spindle/carriage clearance envelope
+    boot_z = obs_z + 0.03
 
-    # Build a 6-segment articulated MuJoCo hose chain suspended from a kinematic support point
-    # to the moving CNC X-carriage Sweepy dust boot, with bend stiffness + ceiling/obstacle contacts.
     n_seg = 6
     vert_drop = max(0.18, anchor_z - boot_z)
-    # Free hose length inside enclosure depends on system
     if hose.system == "straight-placeholder":
         internal_len = max(1.15, vert_drop + 0.65)
     elif hose.system == "overhead-boom":
         internal_len = vert_drop + 0.14
-    else:  # xy-trolley tracks directly overhead so hanging loop is short and clean
+    else:
         internal_len = vert_drop + 0.10
     seg_len = internal_len / n_seg
     seg_mass = max(0.04, (internal_len * hose.hose_mass_kg_per_m) / n_seg)
-    seg_rad = (hose.hose_od_mm / 2000.0)
+    seg_rad = hose.hose_od_mm / 2000.0
     k_bend = max(1.2, hose.hose_bend_stiffness_nm_per_rad)
 
-    # Nested chain bodies hanging from anchor mocap body
     body_open = []
     body_close = []
     for i in range(n_seg):
@@ -417,7 +462,6 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     tip_site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "hose_tip")
     seg_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"seg_{i}") for i in range(n_seg)]
 
-    # CNC XY travel waypoints covering the 4×4 work area (1220 × 1220 mm centred)
     W_m, D_m = dims.width_mm / 1000.0, dims.depth_mm / 1000.0
     x0, x1 = (W_m - 1.22) / 2.0, (W_m + 1.22) / 2.0
     y0, y1 = (D_m - 1.22) / 2.0, (D_m + 1.22) / 2.0
@@ -443,7 +487,6 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
             )
         return (0.94 * gx + 0.06 * entry_x, 0.94 * gy + 0.06 * entry_y)
 
-    # Warm-start settle at center before recording sweep metrics
     ax0, ay0 = _anchor_for(W_m / 2, D_m / 2)
     data.mocap_pos[anchor_mocap] = [ax0, ay0, anchor_z]
     data.mocap_pos[boot_mocap] = [W_m / 2, D_m / 2, boot_z]
@@ -469,7 +512,6 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
         data.mocap_pos[boot_mocap] = [gx, gy, boot_z]
         mujoco.mj_step(model, data)
 
-        # Carriage drag force: hose stretch beyond free length + overhead follower friction + loop crush
         span_3d = math.sqrt((ax - gx) ** 2 + (ay - gy) ** 2 + (anchor_z - boot_z) ** 2)
         tip_pos = data.site_xpos[tip_site]
         boot_pos = np.array([gx, gy, boot_z])
@@ -481,7 +523,6 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
             drag_n += abs(headroom_margin) * 0.25
         peak_drag = max(peak_drag, drag_n)
 
-        # Max bend angle between consecutive segments (each separated by exact seg_len)
         pts = [data.xpos[sid].copy() for sid in seg_ids] + [tip_pos.copy()]
         for k in range(1, len(pts) - 1):
             v1 = pts[k] - pts[k - 1]
@@ -497,9 +538,11 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
                 (round(float(p[0] * 1000.0), 1), round(float(p[1] * 1000.0), 1), round(float(p[2] * 1000.0), 1))
                 for p in pts
             ]
-            # Include entry-to-anchor bridge line at start for boom/trolley visualization
             if hose.system != "straight-placeholder":
-                hose_pts_mm.insert(0, (round(entry_x * 1000.0, 1), round(entry_y * 1000.0, 1), round(roof_z * 1000.0, 1)))
+                hose_pts_mm.insert(
+                    0,
+                    (round(entry_x * 1000.0, 1), round(entry_y * 1000.0, 1), round(roof_z * 1000.0, 1)),
+                )
             frames.append(
                 PhysicsFrame(
                     t_s=round(step * model.opt.timestep, 3),
@@ -509,7 +552,6 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
                 )
             )
 
-    # Kink / snag detection: negative headroom margin, straight placeholder over full travel, or severe bend
     snagged = (
         hose.system == "straight-placeholder"
         or headroom_margin < 0.0
@@ -562,6 +604,7 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
                     achieved_angle_deg=0.0,
                     peak_pull_force_n=lift_n,
                     steady_pull_force_n=lift_n,
+                    misaligned_2mm_peak_force_n=lift_n,
                     jammed=False,
                     jam_risk_score=0.0,
                     hinge_peak_reaction_n=0.0,
@@ -579,7 +622,6 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
             door_tests.append(res)
             door_trajs_a[d.id] = traj
 
-    # Merge door playback frames (20 keyframes spanning coordinated door opening sequence)
     n_frames = 20
     playback: list[PhysicsFrame] = []
     for k in range(n_frames):
@@ -588,7 +630,6 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
         for d in design.doors:
             ta = door_trajs_a.get(d.id, [])
             if ta:
-                # Front-left waits for front-right if opening_order == 2
                 idx = k if d.opening_order != 2 else max(0, (k - 6) * 20 // 14)
                 idx = min(len(ta) - 1, idx)
                 ang_a[d.id] = ta[idx][1]

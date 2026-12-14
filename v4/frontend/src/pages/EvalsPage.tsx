@@ -1,8 +1,10 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
-import type { OptionChoice, VariantEvaluation, VariantSpec } from "../types";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { fetchAblationsApi } from "../api";
+import type { AblationImpact, OptionChoice, VariantEvaluation, VariantSpec } from "../types";
 
 export interface EvalsPageProps {
   evaluations: VariantEvaluation[];
+  presetIds: string[];
   recommendedId: string;
   paretoIds: string[];
   selectedId: string;
@@ -11,7 +13,10 @@ export interface EvalsPageProps {
   onSelectForPreview: (id: string) => void;
   onOpenBom: (id: string) => void;
   onAddCustomVariant: (spec: VariantSpec) => Promise<void>;
+  onDeleteCustomVariant: (id: string) => void;
 }
+
+type AxisMode = "price-solidity" | "mount-solidity" | "price-mount";
 
 export default function EvalsPage(props: EvalsPageProps) {
   const baseSpec = () =>
@@ -25,8 +30,63 @@ export default function EvalsPage(props: EvalsPageProps) {
     description: "User-configured variation evaluated with 3D FEA + MuJoCo dynamics.",
   });
 
+  // Objective weighting sliders (Solidity / Mountability / Price)
+  const [wSol, setWSol] = createSignal(45);
+  const [wMnt, setWMnt] = createSignal(30);
+  const [wPrc, setWPrc] = createSignal(25);
+  const [axisMode, setAxisMode] = createSignal<AxisMode>("price-solidity");
+
   const [diffA, setDiffA] = createSignal("v3-baseline");
   const [diffB, setDiffB] = createSignal(props.recommendedId);
+
+  // Single-factor ablation study for selected variant
+  const [ablationBaseId, setAblationBaseId] = createSignal(props.selectedId || "v3-baseline");
+  const [ablations, setAblations] = createSignal<AblationImpact[]>([]);
+  const [loadingAblations, setLoadingAblations] = createSignal(false);
+
+  createEffect(() => {
+    const ev = props.evaluations.find((e) => e.design.variant.id === ablationBaseId());
+    if (!ev) return;
+    let cancelled = false;
+    setLoadingAblations(true);
+    fetchAblationsApi(ev.design.variant)
+      .then((res) => {
+        if (!cancelled) setAblations(res);
+      })
+      .catch(() => {
+        if (!cancelled) setAblations([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAblations(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function weightedScore(ev: VariantEvaluation): number {
+    const sum = Math.max(1, wSol() + wMnt() + wPrc());
+    const sc = ev.scorecard;
+    let s =
+      (wSol() / sum) * sc.solidity_score +
+      (wMnt() / sum) * sc.mountability_score +
+      (wPrc() / sum) * sc.price_score;
+    if (sc.hard_invariants_failed > 0) {
+      s = Math.max(5, s - sc.hard_invariants_failed * 12);
+    }
+    return Number(s.toFixed(1));
+  }
+
+  const rankedEvals = createMemo(() => {
+    return [...props.evaluations].sort((a, b) => {
+      if (a.scorecard.all_hard_passed !== b.scorecard.all_hard_passed) {
+        return a.scorecard.all_hard_passed ? -1 : 1;
+      }
+      return weightedScore(b) - weightedScore(a);
+    });
+  });
+
+  const weightedWinnerId = createMemo(() => rankedEvals()[0]?.design.variant.id ?? props.recommendedId);
 
   function cloneIntoBuilder(spec: VariantSpec) {
     setDraft({
@@ -63,19 +123,83 @@ export default function EvalsPage(props: EvalsPageProps) {
     }));
   }
 
-  // Pareto plot coordinate scaling (X = Nominal Price EUR, Y = Solidity 0-100)
-  const plotBounds = createMemo(() => {
+  // Axis helpers for multi-axis Pareto plot
+  const plotSpec = createMemo(() => {
+    const mode = axisMode();
+    if (mode === "mount-solidity") {
+      return {
+        xLabel: "Mountability Score (0–100 — Higher is Easier →)",
+        yLabel: "Solidity Score (0–100)",
+        xMin: 0,
+        xMax: 100,
+        xFmt: (v: number) => `${v.toFixed(0)}`,
+        getX: (e: VariantEvaluation) => e.scorecard.mountability_score,
+        getY: (e: VariantEvaluation) => e.scorecard.solidity_score,
+      };
+    }
     const prices = props.evaluations.map((e) => e.bom.total_price_eur.nominal);
     const minP = Math.floor((Math.min(...prices) - 100) / 100) * 100;
-    const maxP = Math.ceil((Math.max(...prices) + 100) / 100) * 100;
-    return { minP, maxP: Math.max(minP + 400, maxP) };
+    const maxP = Math.max(minP + 400, Math.ceil((Math.max(...prices) + 100) / 100) * 100);
+    if (mode === "price-mount") {
+      return {
+        xLabel: "Estimated Price (€ Nominal — Lower is Better ←)",
+        yLabel: "Mountability Score (0–100)",
+        xMin: minP,
+        xMax: maxP,
+        xFmt: (v: number) => `€${v.toFixed(0)}`,
+        getX: (e: VariantEvaluation) => e.bom.total_price_eur.nominal,
+        getY: (e: VariantEvaluation) => e.scorecard.mountability_score,
+      };
+    }
+    return {
+      xLabel: "Estimated Price (€ Nominal — Lower is Better ←)",
+      yLabel: "Solidity Score (0–100)",
+      xMin: minP,
+      xMax: maxP,
+      xFmt: (v: number) => `€${v.toFixed(0)}`,
+      getX: (e: VariantEvaluation) => e.bom.total_price_eur.nominal,
+      getY: (e: VariantEvaluation) => e.scorecard.solidity_score,
+    };
+  });
+
+  // Pre-compute non-overlapping SVG label coordinates via simple vertical repulsion
+  const plottedPoints = createMemo(() => {
+    const sp = plotSpec();
+    const raw = props.evaluations.map((ev) => {
+      const x = 56 + ((sp.getX(ev) - sp.xMin) / (sp.xMax - sp.xMin)) * 475;
+      const y = 245 - (sp.getY(ev) / 100) * 210;
+      const r = 6 + (ev.scorecard.mountability_score / 100) * 8;
+      return { ev, x, y, r, labelX: x, labelY: y - r - 6 };
+    });
+    // Sort by Y and push apart any labels closer than 15 px vertically & 120 px horizontally
+    const sorted = [...raw].sort((a, b) => a.labelY - b.labelY);
+    for (let pass = 0; pass < 10; pass++) {
+      for (let i = 0; i < sorted.length; i++) {
+        for (let j = i + 1; j < sorted.length; j++) {
+          const a = sorted[i];
+          const b = sorted[j];
+          if (Math.abs(a.labelX - b.labelX) < 120 && Math.abs(a.labelY - b.labelY) < 15) {
+            const push = (15 - Math.abs(a.labelY - b.labelY)) * 0.6;
+            a.labelY = Math.max(14, a.labelY - push);
+            b.labelY = Math.min(238, b.labelY + push);
+            if (b.labelY > b.y - b.r - 2 && b.labelY < b.y + b.r + 6) {
+              b.labelY = b.y + b.r + 12;
+            }
+          }
+        }
+      }
+    }
+    return sorted;
   });
 
   const evalA = createMemo(
     () => props.evaluations.find((e) => e.design.variant.id === diffA()) ?? props.evaluations[0]
   );
   const evalB = createMemo(
-    () => props.evaluations.find((e) => e.design.variant.id === diffB()) ?? props.evaluations[1] ?? props.evaluations[0]
+    () =>
+      props.evaluations.find((e) => e.design.variant.id === diffB()) ??
+      props.evaluations[1] ??
+      props.evaluations[0]
   );
 
   function scoreColor(val: number): string {
@@ -86,21 +210,40 @@ export default function EvalsPage(props: EvalsPageProps) {
 
   return (
     <div>
-      {/* Top Row: Pareto Trade-Off Chart + Variant Configurator */}
+      {/* Top Row: Multi-Axis Pareto Chart + Custom Variant Configurator */}
       <div class="evals-top-grid">
-        {/* Pareto Chart */}
+        {/* Pareto Chart + Priority Weights */}
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Pareto Trade-Off: Solidity vs Price (dot size = Mountability)</h3>
-            <span class="pill info">Click any point to inspect in Preview</span>
+            <h3 class="card-title">Pareto Trade-Off Explorer</h3>
+            <div style={{ display: "flex", gap: "4px" }}>
+              <button
+                class={`btn ${axisMode() === "price-solidity" ? "active" : ""}`}
+                onClick={() => setAxisMode("price-solidity")}
+              >
+                € vs Solidity
+              </button>
+              <button
+                class={`btn ${axisMode() === "mount-solidity" ? "active" : ""}`}
+                onClick={() => setAxisMode("mount-solidity")}
+              >
+                Mount vs Solidity
+              </button>
+              <button
+                class={`btn ${axisMode() === "price-mount" ? "active" : ""}`}
+                onClick={() => setAxisMode("price-mount")}
+              >
+                € vs Mount
+              </button>
+            </div>
           </div>
+
           <svg
-            viewBox="0 0 560 300"
+            viewBox="0 0 560 285"
             style={{ width: "100%", height: "auto", background: "var(--surface-2)", "border-radius": "8px" }}
           >
-            {/* Gridlines */}
             {[20, 40, 60, 80, 100].map((s) => {
-              const y = 260 - (s / 100) * 220;
+              const y = 245 - (s / 100) * 210;
               return (
                 <>
                   <line x1="56" y1={y} x2="535" y2={y} stroke="#243247" stroke-dasharray="3 3" />
@@ -110,64 +253,69 @@ export default function EvalsPage(props: EvalsPageProps) {
                 </>
               );
             })}
-            {/* Axes labels */}
-            <text x="295" y="292" fill="#8fa3bd" font-size="11" text-anchor="middle">
-              Estimated Price (€ Nominal — Lower is Better ←)
+            <text x="295" y="278" fill="#8fa3bd" font-size="11" text-anchor="middle">
+              {plotSpec().xLabel}
             </text>
             <text
               x="16"
-              y="150"
+              y="142"
               fill="#8fa3bd"
               font-size="11"
               text-anchor="middle"
-              transform="rotate(-90 16 150)"
+              transform="rotate(-90 16 142)"
             >
-              Solidity Score (0–100)
+              {plotSpec().yLabel}
             </text>
 
-            {/* X ticks */}
             {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-              const p = plotBounds().minP + t * (plotBounds().maxP - plotBounds().minP);
+              const v = plotSpec().xMin + t * (plotSpec().xMax - plotSpec().xMin);
               const x = 56 + t * 475;
               return (
-                <text x={x} y="276" fill="#8fa3bd" font-size="10" text-anchor="middle">
-                  €{p.toFixed(0)}
+                <text x={x} y="262" fill="#8fa3bd" font-size="10" text-anchor="middle">
+                  {plotSpec().xFmt(v)}
                 </text>
               );
             })}
 
-            {/* Data points */}
-            <For each={props.evaluations}>
-              {(ev) => {
-                const { minP, maxP } = plotBounds();
-                const x = 56 + ((ev.bom.total_price_eur.nominal - minP) / (maxP - minP)) * 475;
-                const y = 260 - (ev.scorecard.solidity_score / 100) * 220;
-                const r = 6 + (ev.scorecard.mountability_score / 100) * 9;
-                const isRec = ev.design.variant.id === props.recommendedId;
+            <For each={plottedPoints()}>
+              {(pt) => {
+                const ev = pt.ev;
+                const isWin = ev.design.variant.id === weightedWinnerId();
                 const isPareto = props.paretoIds.includes(ev.design.variant.id);
                 const pass = ev.scorecard.all_hard_passed;
-                const fill = !pass ? "rgba(239,68,68,0.28)" : isRec ? "#22c55e" : "#38bdf8";
+                const fill = !pass ? "rgba(239,68,68,0.28)" : isWin ? "#22c55e" : "#38bdf8";
                 const stroke = !pass ? "#ef4444" : isPareto ? "#facc15" : "#7dd3fc";
+                const anchor = pt.labelX > 465 ? "end" : pt.labelX < 110 ? "start" : "middle";
                 return (
                   <g
                     style={{ cursor: "pointer" }}
                     onClick={() => props.onSelectForPreview(ev.design.variant.id)}
                   >
+                    <Show when={Math.abs(pt.labelY - (pt.y - pt.r - 6)) > 4}>
+                      <line
+                        x1={pt.x}
+                        y1={pt.y - pt.r}
+                        x2={pt.labelX}
+                        y2={pt.labelY + 2}
+                        stroke="rgba(143,163,189,0.45)"
+                        stroke-width="1"
+                      />
+                    </Show>
                     <circle
-                      cx={x}
-                      cy={y}
-                      r={r}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={pt.r}
                       fill={fill}
                       stroke={stroke}
-                      stroke-width={isRec ? 3 : 2}
+                      stroke-width={isWin ? 3 : 2}
                     />
                     <text
-                      x={x}
-                      y={y - r - 5}
+                      x={pt.labelX}
+                      y={pt.labelY}
                       fill="#e6edf7"
                       font-size="10"
-                      font-weight={isRec ? "700" : "500"}
-                      text-anchor="middle"
+                      font-weight={isWin ? "700" : "500"}
+                      text-anchor={anchor}
                     >
                       {ev.design.variant.id}
                     </text>
@@ -176,11 +324,27 @@ export default function EvalsPage(props: EvalsPageProps) {
               }}
             </For>
           </svg>
-          <div style={{ display: "flex", gap: "14px", "margin-top": "8px", "font-size": "11px", color: "var(--muted)", "flex-wrap": "wrap" }}>
-            <span>● Green = Recommended (All Hard Pass)</span>
-            <span>● Blue = All Hard Pass</span>
-            <span>○ Red = Fails Hard Invariant(s)</span>
-            <span>◯ Gold Ring = Pareto Optimal</span>
+
+          {/* Objective Weights */}
+          <div style={{ "margin-top": "10px", "border-top": "1px solid var(--border)", "padding-top": "8px" }}>
+            <div style={{ display: "flex", "justify-content": "space-between", "font-size": "11px", color: "var(--muted)", "margin-bottom": "4px" }}>
+              <span>PRIORITY WEIGHTS (re-ranks matrix live)</span>
+              <strong style={{ color: "#4ade80" }}>Winner: {weightedWinnerId()}</strong>
+            </div>
+            <div class="weights-row">
+              <label>
+                Solidity ({wSol()})
+                <input type="range" min="0" max="100" value={wSol()} onInput={(e) => setWSol(Number(e.currentTarget.value))} />
+              </label>
+              <label>
+                Mountability ({wMnt()})
+                <input type="range" min="0" max="100" value={wMnt()} onInput={(e) => setWMnt(Number(e.currentTarget.value))} />
+              </label>
+              <label>
+                Price ({wPrc()})
+                <input type="range" min="0" max="100" value={wPrc()} onInput={(e) => setWPrc(Number(e.currentTarget.value))} />
+              </label>
+            </div>
           </div>
         </div>
 
@@ -202,7 +366,7 @@ export default function EvalsPage(props: EvalsPageProps) {
                 />
               </div>
               <div class="field">
-                <label>Height (mm)</label>
+                <label>Clear Height (mm)</label>
                 <input
                   type="number"
                   min="700"
@@ -336,12 +500,12 @@ export default function EvalsPage(props: EvalsPageProps) {
         </div>
       </div>
 
-      {/* Full A/B Comparison Matrix */}
+      {/* Full A/B Comparison Matrix (Sorted by live weighted score) */}
       <div class="card" style={{ "margin-bottom": "16px" }}>
         <div class="card-header">
           <h3 class="card-title">A/B Comparison Matrix ({props.evaluations.length} Variations)</h3>
           <span style={{ "font-size": "12px", color: "var(--muted)" }}>
-            All FEA drift/sag figures shown under conservative (lower-bound) joint stiffness
+            Ranked by hard pass gates first, then weighted score ({wSol()}/{wMnt()}/{wPrc()})
           </span>
         </div>
 
@@ -354,7 +518,7 @@ export default function EvalsPage(props: EvalsPageProps) {
                 <th class="num">Solidity</th>
                 <th class="num">Mountability</th>
                 <th class="num">Price (€)</th>
-                <th class="num">Overall</th>
+                <th class="num">Weighted</th>
                 <th class="num">Rack (mm)</th>
                 <th class="num">Front Sag</th>
                 <th class="num">Door Sag</th>
@@ -365,24 +529,28 @@ export default function EvalsPage(props: EvalsPageProps) {
               </tr>
             </thead>
             <tbody>
-              <For each={props.evaluations}>
+              <For each={rankedEvals()}>
                 {(ev) => {
                   const v = ev.design.variant;
                   const sc = ev.scorecard;
                   const f = ev.fea;
                   const m = ev.mujoco;
-                  const isRec = v.id === props.recommendedId;
+                  const isWin = v.id === weightedWinnerId();
                   const isPareto = props.paretoIds.includes(v.id);
+                  const isCustom = !props.presetIds.includes(v.id);
                   return (
                     <tr class={v.id === props.selectedId ? "selected-row" : ""}>
                       <td>
                         <div style={{ "font-weight": 600, display: "flex", "align-items": "center", gap: "6px", "flex-wrap": "wrap" }}>
                           <span>{v.id}</span>
-                          <Show when={isRec}>
-                            <span class="pill pass">Recommended</span>
+                          <Show when={isWin}>
+                            <span class="pill pass">Top Ranked</span>
                           </Show>
-                          <Show when={isPareto && !isRec}>
+                          <Show when={isPareto && !isWin}>
                             <span class="pill info">Pareto</span>
+                          </Show>
+                          <Show when={isCustom}>
+                            <span class="pill purple">Custom</span>
                           </Show>
                         </div>
                         <div style={{ "font-size": "11px", color: "var(--muted)" }}>
@@ -423,7 +591,7 @@ export default function EvalsPage(props: EvalsPageProps) {
                         </div>
                       </td>
                       <td class="num">
-                        <strong>{sc.overall_score}</strong>
+                        <strong>{weightedScore(ev)}</strong>
                       </td>
                       <td class="num" style={{ color: f.conservative_max_racking_mm > 3.5 ? "#f87171" : "#4ade80" }}>
                         {f.conservative_max_racking_mm.toFixed(2)}
@@ -450,6 +618,15 @@ export default function EvalsPage(props: EvalsPageProps) {
                           <button class="btn" onClick={() => cloneIntoBuilder(v)}>
                             Clone
                           </button>
+                          <Show when={isCustom}>
+                            <button
+                              class="btn"
+                              style={{ color: "#f87171" }}
+                              onClick={() => props.onDeleteCustomVariant(v.id)}
+                            >
+                              ×
+                            </button>
+                          </Show>
                         </div>
                       </td>
                     </tr>
@@ -461,84 +638,161 @@ export default function EvalsPage(props: EvalsPageProps) {
         </div>
       </div>
 
-      {/* Head-to-Head Invariant Diff */}
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Head-to-Head A/B Invariant Diff</h3>
-          <div style={{ display: "flex", gap: "8px", "align-items": "center", "flex-wrap": "wrap" }}>
-            <select value={diffA()} onChange={(e) => setDiffA(e.currentTarget.value)}>
+      {/* Bottom Row: Single-Factor What-If Sensitivity + Head-to-Head Diff */}
+      <div class="evals-top-grid">
+        {/* Single-Factor Ablation Study */}
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Single-Factor Sensitivity (What-If)</h3>
+            <select
+              value={ablationBaseId()}
+              onChange={(e) => setAblationBaseId(e.currentTarget.value)}
+            >
               <For each={props.evaluations}>
-                {(ev) => <option value={ev.design.variant.id}>A: {ev.design.variant.id}</option>}
-              </For>
-            </select>
-            <span style={{ color: "var(--muted)" }}>vs</span>
-            <select value={diffB()} onChange={(e) => setDiffB(e.currentTarget.value)}>
-              <For each={props.evaluations}>
-                {(ev) => <option value={ev.design.variant.id}>B: {ev.design.variant.id}</option>}
+                {(ev) => (
+                  <option
+                    value={ev.design.variant.id}
+                    selected={ev.design.variant.id === ablationBaseId()}
+                  >
+                    Base: {ev.design.variant.id}
+                  </option>
+                )}
               </For>
             </select>
           </div>
+          <Show
+            when={!loadingAblations()}
+            fallback={<div style={{ padding: "20px", color: "var(--muted)" }}>Running ablations…</div>}
+          >
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Single Change</th>
+                    <th class="num">Δ Solidity</th>
+                    <th class="num">Δ Mount</th>
+                    <th class="num">Δ Price</th>
+                    <th class="num">Δ Rack</th>
+                    <th class="num">Δ Hard</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={ablations()}>
+                    {(ab) => (
+                      <tr>
+                        <td>{ab.change_label}</td>
+                        <td class="num" style={{ color: ab.delta_solidity > 0 ? "#4ade80" : ab.delta_solidity < 0 ? "#f87171" : "var(--muted)" }}>
+                          {ab.delta_solidity > 0 ? "+" : ""}
+                          {ab.delta_solidity}
+                        </td>
+                        <td class="num" style={{ color: ab.delta_mountability > 0 ? "#4ade80" : ab.delta_mountability < 0 ? "#f87171" : "var(--muted)" }}>
+                          {ab.delta_mountability > 0 ? "+" : ""}
+                          {ab.delta_mountability}
+                        </td>
+                        <td class="num" style={{ color: ab.delta_price_eur < 0 ? "#4ade80" : ab.delta_price_eur > 0 ? "#f87171" : "var(--muted)" }}>
+                          {ab.delta_price_eur > 0 ? "+" : ""}€{ab.delta_price_eur}
+                        </td>
+                        <td class="num" style={{ color: ab.delta_racking_mm < 0 ? "#4ade80" : ab.delta_racking_mm > 0 ? "#f87171" : "var(--muted)" }}>
+                          {ab.delta_racking_mm > 0 ? "+" : ""}
+                          {ab.delta_racking_mm} mm
+                        </td>
+                        <td class="num">
+                          <span class={`pill ${ab.delta_hard_passed > 0 ? "pass" : ab.delta_hard_passed < 0 ? "fail" : "info"}`}>
+                            {ab.delta_hard_passed > 0 ? "+" : ""}
+                            {ab.delta_hard_passed}
+                          </span>
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          </Show>
         </div>
 
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Invariant</th>
-                <th>Limit</th>
-                <th class="num">A: {evalA().design.variant.id}</th>
-                <th class="num">B: {evalB().design.variant.id}</th>
-                <th class="num">Delta (B − A)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={evalA().invariants}>
-                {(invA, idx) => {
-                  const invB = () => evalB().invariants[idx()];
-                  const delta = () => invB().measured - invA.measured;
-                  const improved = () =>
-                    invA.comparison === "<=" ? delta() < 0 : delta() > 0;
-                  return (
-                    <tr>
-                      <td>
-                        <span class="mono" style={{ color: "var(--muted)", "margin-right": "6px" }}>
-                          {invA.id}
-                        </span>
-                        {invA.title}
-                      </td>
-                      <td class="mono">
-                        {invA.comparison} {invA.limit} {invA.unit}
-                      </td>
-                      <td class="num">
-                        <span class={`pill ${invA.status}`}>
-                          {invA.measured} {invA.unit}
-                        </span>
-                      </td>
-                      <td class="num">
-                        <span class={`pill ${invB().status}`}>
-                          {invB().measured} {invB().unit}
-                        </span>
-                      </td>
-                      <td
-                        class="num"
-                        style={{
-                          color:
-                            Math.abs(delta()) < 1e-6
-                              ? "var(--muted)"
-                              : improved()
-                                ? "#4ade80"
-                                : "#f87171",
-                        }}
-                      >
-                        {delta() > 0 ? "+" : ""}
-                        {delta().toFixed(2)} {invA.unit}
-                      </td>
-                    </tr>
-                  );
-                }}
-              </For>
-            </tbody>
-          </table>
+        {/* Head-to-Head Invariant Diff */}
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Head-to-Head Invariant Diff</h3>
+            <div style={{ display: "flex", gap: "6px", "align-items": "center", "flex-wrap": "wrap" }}>
+              <select value={diffA()} onChange={(e) => setDiffA(e.currentTarget.value)}>
+                <For each={props.evaluations}>
+                  {(ev) => (
+                    <option value={ev.design.variant.id} selected={ev.design.variant.id === diffA()}>
+                      A: {ev.design.variant.id}
+                    </option>
+                  )}
+                </For>
+              </select>
+              <span style={{ color: "var(--muted)" }}>vs</span>
+              <select value={diffB()} onChange={(e) => setDiffB(e.currentTarget.value)}>
+                <For each={props.evaluations}>
+                  {(ev) => (
+                    <option value={ev.design.variant.id} selected={ev.design.variant.id === diffB()}>
+                      B: {ev.design.variant.id}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Invariant</th>
+                  <th class="num">A</th>
+                  <th class="num">B</th>
+                  <th class="num">Δ (B−A)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={evalA().invariants}>
+                  {(invA, idx) => {
+                    const invB = () => evalB().invariants[idx()];
+                    const delta = () => invB().measured - invA.measured;
+                    const improved = () => (invA.comparison === "<=" ? delta() < 0 : delta() > 0);
+                    return (
+                      <tr>
+                        <td>
+                          <span class="mono" style={{ color: "var(--muted)", "margin-right": "5px" }}>
+                            {invA.id}
+                          </span>
+                          <span style={{ "font-size": "12px" }}>{invA.title}</span>
+                        </td>
+                        <td class="num">
+                          <span class={`pill ${invA.status}`}>
+                            {invA.measured} {invA.unit}
+                          </span>
+                        </td>
+                        <td class="num">
+                          <span class={`pill ${invB().status}`}>
+                            {invB().measured} {invB().unit}
+                          </span>
+                        </td>
+                        <td
+                          class="num"
+                          style={{
+                            color:
+                              Math.abs(delta()) < 1e-6
+                                ? "var(--muted)"
+                                : improved()
+                                  ? "#4ade80"
+                                  : "#f87171",
+                          }}
+                        >
+                          {delta() > 0 ? "+" : ""}
+                          {delta().toFixed(2)}
+                        </td>
+                      </tr>
+                    );
+                  }}
+                </For>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>

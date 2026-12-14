@@ -1,12 +1,20 @@
-"""Scoring, A/B comparison, exports, and FastAPI endpoint tests."""
+"""Scoring, ablations, A/B comparison, exports (CSV/DXF/STEP/ZIP), and FastAPI tests."""
 
 from __future__ import annotations
 
 import io
+import zipfile
 
 import ezdxf
-from enclosure_v4.exports import export_bom_csv, export_cutlist_csv, export_panels_dxf
-from enclosure_v4.scoring import compare_variants, evaluate_variant
+from enclosure_v4.exports import (
+    export_assembly_step,
+    export_bom_csv,
+    export_cutlist_csv,
+    export_fabrication_guide_md,
+    export_panels_dxf,
+    export_quotation_pack_zip,
+)
+from enclosure_v4.scoring import compare_variants, compute_ablation_impacts, evaluate_variant
 from enclosure_v4.service import app
 from enclosure_v4.variants import get_preset_by_id, get_preset_variants
 from fastapi.testclient import TestClient
@@ -23,14 +31,24 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
     assert rec.scorecard.all_hard_passed
     assert rec.scorecard.overall_score > v3.scorecard.overall_score + 30.0
     assert rec.mountability.score_0_to_100 > v3.mountability.score_0_to_100 + 40.0
+    assert rec.design.clearance.workpiece_loading_ok
+    assert rec.design.clearance.inlet_to_hose_ratio >= 2.0
+    assert len(rec.bom.assembly_steps) >= 6
     assert len(summary.pareto_frontier_ids) >= 1
 
 
-def test_exports_parse_independently():
-    ev = evaluate_variant(get_preset_by_id("stiff-3030-gusset-swing"))
+def test_ablation_study_identifies_shear_walls_as_top_racking_fix():
+    impacts = compute_ablation_impacts(get_preset_by_id("v3-baseline"))
+    shear_imp = next(i for i in impacts if i.field == "include_shear_walls")
+    assert shear_imp.delta_racking_mm < -10.0
+    assert shear_imp.delta_solidity > 15.0
+
+
+def test_exports_parse_independently_including_step_and_zip():
+    ev = evaluate_variant(get_preset_by_id("hybrid-3060-lift-off"))
 
     bom_csv = export_bom_csv(ev)
-    assert "AST03003004" in bom_csv
+    assert "AST03006006" in bom_csv
     assert "TOTAL" in bom_csv
 
     cut_csv = export_cutlist_csv(ev)
@@ -42,13 +60,38 @@ def test_exports_parse_independently():
     polylines = list(doc.modelspace().query("LWPOLYLINE"))
     assert len(polylines) == len(ev.design.panels)
 
+    step_bytes = export_assembly_step(ev)
+    step_txt = step_bytes.decode("utf-8")
+    assert step_txt.startswith("ISO-10303-21;")
+    assert step_txt.strip().endswith("END-ISO-10303-21;")
+    phys_count = sum(1 for p in ev.design.visual_parts if p.category != "reference")
+    assert step_txt.count("MANIFOLD_SOLID_BREP") == phys_count
 
-def test_fastapi_endpoints():
+    guide_md = export_fabrication_guide_md(ev)
+    assert "PASSES ALL HARD PHYSICS" in guide_md
+    assert "Workshop Assembly Sequence" in guide_md
+
+    zip_bytes = export_quotation_pack_zip(ev)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        names = [n.split("/", 1)[1] for n in zf.namelist()]
+        for expected in (
+            "bom.csv",
+            "cutlist.csv",
+            "panels.dxf",
+            "assembly.step",
+            "fabrication-guide.md",
+            "physics-report.json",
+        ):
+            assert expected in names
+            assert zf.getinfo(f"{ev.design.variant.id}-{ev.design.revision}/{expected}").file_size > 100
+
+
+def test_fastapi_endpoints_and_validation():
     client = TestClient(app)
 
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json()["version"] == "4.0.0"
+    assert r.json()["version"] == "4.1.0"
 
     r_vars = client.get("/api/variants")
     assert r_vars.status_code == 200
@@ -57,13 +100,25 @@ def test_fastapi_endpoints():
 
     r_eval = client.get("/api/evaluate/hybrid-3060-lift-off")
     assert r_eval.status_code == 200
-    body = r_eval.json()
-    assert body["scorecard"]["all_hard_passed"] is True
+    assert r_eval.json()["scorecard"]["all_hard_passed"] is True
+
+    r_abl = client.post("/api/evals/ablations", json=presets[0])
+    assert r_abl.status_code == 200
+    assert len(r_abl.json()) >= 5
 
     r_cmp = client.get("/api/evals/presets")
     assert r_cmp.status_code == 200
     assert r_cmp.json()["recommended_variant_id"] in {p["id"] for p in presets}
 
-    r_dxf = client.post("/api/export/panels.dxf", json=presets[1])
-    assert r_dxf.status_code == 200
-    assert b"CUT_OUTLINE" in r_dxf.content
+    r_step = client.post("/api/export/assembly.step", json=presets[1])
+    assert r_step.status_code == 200
+    assert b"MANIFOLD_SOLID_BREP" in r_step.content
+
+    r_zip = client.post("/api/export/pack.zip", json=presets[1])
+    assert r_zip.status_code == 200
+    assert r_zip.content[:2] == b"PK"
+
+    # Reject out-of-bounds dimensions with HTTP 422
+    bad = dict(presets[0])
+    bad["dimensions"] = dict(bad["dimensions"], height_mm=50.0)
+    assert client.post("/api/evaluate", json=bad).status_code == 422

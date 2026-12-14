@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import Viewport3D from "../components/Viewport3D";
-import type { VariantEvaluation } from "../types";
+import type { VariantEvaluation, VisualPart } from "../types";
 
 export interface PreviewPageProps {
   evaluations: VariantEvaluation[];
@@ -16,51 +16,57 @@ export default function PreviewPage(props: PreviewPageProps) {
       props.evaluations[0]
   );
 
-  // Viewport layer & camera state
+  // Viewport layer, explode & picking state
   const [showRoof, setShowRoof] = createSignal(true);
   const [showWalls, setShowWalls] = createSignal(true);
+  const [showHardware, setShowHardware] = createSignal(true);
   const [showMachine, setShowMachine] = createSignal(true);
   const [showHose, setShowHose] = createSignal(true);
+  const [explodeFactor, setExplodeFactor] = createSignal(0);
+  const [selectedPart, setSelectedPart] = createSignal<VisualPart | null>(null);
   const [cameraPreset, setCameraPreset] = createSignal<{ id: string; seq: number }>({
     id: "iso",
     seq: 0,
   });
 
-  // FEA physical test state
+  // FEA & Modal state
   const [showFeaOverlay, setShowFeaOverlay] = createSignal(false);
-  const [selectedLoadCaseId, setSelectedLoadCaseId] = createSignal(
-    "lateral-racking-conservative"
-  );
+  const [selectedLoadCaseId, setSelectedLoadCaseId] = createSignal("lateral-racking-conservative");
   const [feaScale, setFeaScale] = createSignal(45);
+  const [playingModal, setPlayingModal] = createSignal(false);
+  const [modalPhase, setModalPhase] = createSignal(0);
 
-  // Door & MuJoCo animation state
+  // Door, Hose & Stability animation state
   const [doorAngles, setDoorAngles] = createSignal<Record<string, number>>({});
   const [doorSecondaryAngles, setDoorSecondaryAngles] = createSignal<Record<string, number>>({});
   const [playingDoors, setPlayingDoors] = createSignal(false);
   const [playingHose, setPlayingHose] = createSignal(false);
+  const [playingStability, setPlayingStability] = createSignal(false);
   const [hoseFrameIdx, setHoseFrameIdx] = createSignal(0);
+  const [stabilityTiltDeg, setStabilityTiltDeg] = createSignal(0);
+  const [invFilter, setInvFilter] = createSignal<"all" | "fail" | "hard">("all");
 
-  let doorTimer: number | undefined;
-  let hoseTimer: number | undefined;
+  let animTimer: number | undefined;
 
   function stopAnimations() {
-    if (doorTimer) window.clearInterval(doorTimer);
-    if (hoseTimer) window.clearInterval(hoseTimer);
-    doorTimer = undefined;
-    hoseTimer = undefined;
+    if (animTimer) window.clearInterval(animTimer);
+    animTimer = undefined;
     setPlayingDoors(false);
     setPlayingHose(false);
+    setPlayingModal(false);
+    setPlayingStability(false);
+    setStabilityTiltDeg(0);
   }
 
   onCleanup(stopAnimations);
 
-  // Reset playback when variant changes
   createEffect(() => {
     void activeEval().design.revision;
     stopAnimations();
     setDoorAngles({});
     setDoorSecondaryAngles({});
     setHoseFrameIdx(0);
+    setSelectedPart(null);
   });
 
   const activeLoadCase = createMemo(() => {
@@ -68,10 +74,22 @@ export default function PreviewPage(props: PreviewPageProps) {
     return cases.find((c) => c.id === selectedLoadCaseId()) ?? cases[0];
   });
 
+  const activeModalMode = createMemo(() => {
+    if (!playingModal()) return null;
+    return activeEval().fea.modal_modes[0] ?? null;
+  });
+
   const currentHoseFrame = createMemo(() => {
     const frames = activeEval().mujoco.hose_test.frames;
     if (!frames.length) return undefined;
     return frames[hoseFrameIdx() % frames.length];
+  });
+
+  const filteredInvariants = createMemo(() => {
+    const list = activeEval().invariants;
+    if (invFilter() === "fail") return list.filter((i) => i.status !== "pass");
+    if (invFilter() === "hard") return list.filter((i) => i.severity === "hard");
+    return list;
   });
 
   function toggleDoorAnimation() {
@@ -85,7 +103,7 @@ export default function PreviewPage(props: PreviewPageProps) {
     setPlayingDoors(true);
     let idx = 0;
     let dir = 1;
-    doorTimer = window.setInterval(() => {
+    animTimer = window.setInterval(() => {
       const f = frames[idx];
       setDoorAngles({ ...f.door_angles_deg });
       setDoorSecondaryAngles({ ...f.door_secondary_angles_deg });
@@ -105,9 +123,37 @@ export default function PreviewPage(props: PreviewPageProps) {
     const frames = activeEval().mujoco.hose_test.frames;
     if (!frames.length) return;
     setPlayingHose(true);
-    hoseTimer = window.setInterval(() => {
+    animTimer = window.setInterval(() => {
       setHoseFrameIdx((prev) => (prev + 1) % frames.length);
-    }, 110);
+    }, 105);
+  }
+
+  function toggleModalAnimation() {
+    if (playingModal()) {
+      stopAnimations();
+      return;
+    }
+    stopAnimations();
+    setPlayingModal(true);
+    animTimer = window.setInterval(() => {
+      setModalPhase((p) => (p + 0.28) % (Math.PI * 2));
+    }, 45);
+  }
+
+  function toggleStabilityAnimation() {
+    if (playingStability()) {
+      stopAnimations();
+      return;
+    }
+    stopAnimations();
+    const frames = activeEval().mujoco.stability_test.stability_frames;
+    if (!frames.length) return;
+    setPlayingStability(true);
+    let idx = 0;
+    animTimer = window.setInterval(() => {
+      setStabilityTiltDeg(frames[idx].frame_tilt_deg);
+      idx = (idx + 1) % frames.length;
+    }, 85);
   }
 
   function setSingleDoor(doorId: string, deg: number) {
@@ -117,9 +163,13 @@ export default function PreviewPage(props: PreviewPageProps) {
   }
 
   function triggerFeaTest(loadCaseId: string) {
+    stopAnimations();
     setSelectedLoadCaseId(loadCaseId);
     setShowFeaOverlay(true);
-    if (loadCaseId === "doors-open-cantilever-conservative") {
+    if (
+      loadCaseId === "doors-open-cantilever-conservative" ||
+      loadCaseId === "door-handle-abuse-100n"
+    ) {
       const opened: Record<string, number> = {};
       for (const d of activeEval().design.doors) {
         opened[d.id] = d.mechanism === "lift-off" ? 0 : d.open_angle_deg;
@@ -127,6 +177,13 @@ export default function PreviewPage(props: PreviewPageProps) {
       setDoorAngles(opened);
     }
   }
+
+  const selectedBeamUtil = createMemo(() => {
+    const p = selectedPart();
+    if (!p) return null;
+    const u = activeLoadCase().beam_utilizations[p.id];
+    return typeof u === "number" ? u : null;
+  });
 
   return (
     <div class="preview-grid">
@@ -138,18 +195,25 @@ export default function PreviewPage(props: PreviewPageProps) {
           doorSecondaryAnglesDeg={doorSecondaryAngles()}
           showRoof={showRoof()}
           showWalls={showWalls()}
+          showHardware={showHardware()}
           showMachine={showMachine()}
           showFeaOverlay={showFeaOverlay()}
           activeLoadCase={activeLoadCase()}
           feaScale={feaScale()}
+          activeModalMode={activeModalMode()}
+          modalPhase={modalPhase()}
+          explodeFactor={explodeFactor()}
+          stabilityTiltDeg={stabilityTiltDeg()}
           hoseFrame={currentHoseFrame()}
           showHose={showHose()}
           cameraPreset={cameraPreset()}
+          selectedPartId={selectedPart()?.id ?? null}
+          onSelectPart={setSelectedPart}
         />
 
         <div class="viewport-hud-top">
           <div class="hud-group">
-            {(["iso", "front", "left", "top"] as const).map((cam) => (
+            {(["iso", "front", "left", "back", "top"] as const).map((cam) => (
               <button
                 class="btn"
                 onClick={() => setCameraPreset({ id: cam, seq: Date.now() })}
@@ -173,6 +237,12 @@ export default function PreviewPage(props: PreviewPageProps) {
               Walls
             </button>
             <button
+              class={`btn ${showHardware() ? "active" : ""}`}
+              onClick={() => setShowHardware((v) => !v)}
+            >
+              Hardware
+            </button>
+            <button
               class={`btn ${showMachine() ? "active" : ""}`}
               onClick={() => setShowMachine((v) => !v)}
             >
@@ -186,12 +256,42 @@ export default function PreviewPage(props: PreviewPageProps) {
             </button>
             <button
               class={`btn ${showFeaOverlay() ? "active" : ""}`}
-              onClick={() => setShowFeaOverlay((v) => !v)}
+              onClick={() => {
+                setPlayingModal(false);
+                setShowFeaOverlay((v) => !v);
+              }}
             >
-              FEA Deflection
+              FEA Overlay
             </button>
           </div>
         </div>
+
+        {/* Selected 3D Part Inspector Popup */}
+        <Show when={selectedPart()}>
+          {(part) => (
+            <div class="part-inspector">
+              <div style={{ display: "flex", "justify-content": "space-between", gap: "8px", "align-items": "center" }}>
+                <strong>{part().name}</strong>
+                <button class="btn" style={{ padding: "2px 7px" }} onClick={() => setSelectedPart(null)}>
+                  ×
+                </button>
+              </div>
+              <div class="mono" style={{ "font-size": "11px", color: "var(--muted)", "margin-top": "4px" }}>
+                {part().id} · SKU {part().catalog_id ?? "—"} · {part().size_mm.map((v) => v.toFixed(0)).join("×")} mm · {part().mass_kg} kg
+              </div>
+              <div style={{ display: "flex", gap: "6px", "margin-top": "6px", "align-items": "center" }}>
+                <span class={`pill ${part().provenance === "verified-spec" ? "pass" : part().provenance === "datasheet-estimate" ? "info" : "warn"}`}>
+                  {part().provenance}
+                </span>
+                <Show when={selectedBeamUtil() !== null}>
+                  <span class="pill info">
+                    FEA Util: {((selectedBeamUtil() ?? 0) * 100).toFixed(1)}%
+                  </span>
+                </Show>
+              </div>
+            </div>
+          )}
+        </Show>
 
         <div class="viewport-hud-bottom">
           <div>
@@ -204,32 +304,40 @@ export default function PreviewPage(props: PreviewPageProps) {
             </span>
           </div>
           <Show
-            when={showFeaOverlay()}
+            when={playingModal()}
             fallback={
-              <span style={{ color: "var(--muted)" }}>
-                Drag to orbit · Scroll to zoom · Toggle FEA or run MuJoCo tests on right →
-              </span>
+              <Show
+                when={showFeaOverlay()}
+                fallback={
+                  <span style={{ color: "var(--muted)" }}>
+                    Click any 3D part to inspect · Drag to orbit · Scroll to zoom
+                  </span>
+                }
+              >
+                <div class="legend-gradient">
+                  <span>Hermite FEA ({feaScale()}× disp)</span>
+                  <span>0%</span>
+                  <span class="legend-bar" />
+                  <span>40%+</span>
+                </div>
+              </Show>
             }
           >
-            <div class="legend-gradient">
-              <span>FEA Utilization ({feaScale()}× disp)</span>
-              <span>0%</span>
-              <span class="legend-bar" />
-              <span>40%+</span>
-            </div>
+            <span class="pill purple">
+              Mode 1 Vibration: {activeEval().fea.first_modal_freq_hz} Hz (
+              {activeEval().fea.modal_modes[0]?.dominant_axis ?? "X"} sway)
+            </span>
           </Show>
         </div>
       </div>
 
-      {/* Right: Variant Selector + Animations + Physical Tests */}
+      {/* Right Control Rail */}
       <div class="panel-stack">
-        {/* Variant Selector & Quick Scorecard */}
+        {/* Variant Selector & Scorecard */}
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Variant</h3>
-            <span
-              class={`pill ${activeEval().scorecard.all_hard_passed ? "pass" : "fail"}`}
-            >
+            <h3 class="card-title">Variant Selector</h3>
+            <span class={`pill ${activeEval().scorecard.all_hard_passed ? "pass" : "fail"}`}>
               {activeEval().scorecard.hard_invariants_passed}/
               {activeEval().scorecard.hard_invariants_total} Hard Pass
             </span>
@@ -243,7 +351,10 @@ export default function PreviewPage(props: PreviewPageProps) {
           >
             <For each={props.evaluations}>
               {(ev) => (
-                <option value={ev.design.variant.id}>
+                <option
+                  value={ev.design.variant.id}
+                  selected={ev.design.variant.id === activeEval().design.variant.id}
+                >
                   {ev.design.variant.id === props.recommendedId ? "★ " : ""}
                   {ev.design.variant.name} — €{ev.bom.total_price_eur.nominal.toFixed(0)} (
                   {ev.scorecard.hard_invariants_passed}/{ev.scorecard.hard_invariants_total})
@@ -282,11 +393,11 @@ export default function PreviewPage(props: PreviewPageProps) {
           </div>
         </div>
 
-        {/* Animations: Doors + MuJoCo Hose Sweep */}
+        {/* Animations & Exploded View */}
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Animations & Motion</h3>
-            <div style={{ display: "flex", gap: "6px" }}>
+            <h3 class="card-title">Animations & Explode</h3>
+            <div style={{ display: "flex", gap: "5px", "flex-wrap": "wrap" }}>
               <button
                 class={`btn ${playingDoors() ? "primary" : ""}`}
                 onClick={toggleDoorAnimation}
@@ -297,9 +408,29 @@ export default function PreviewPage(props: PreviewPageProps) {
                 class={`btn ${playingHose() ? "primary" : ""}`}
                 onClick={toggleHoseAnimation}
               >
-                {playingHose() ? "Stop Hose" : "Play Hose Sweep"}
+                {playingHose() ? "Stop Hose" : "Play Hose"}
+              </button>
+              <button
+                class={`btn ${playingStability() ? "primary" : ""}`}
+                onClick={toggleStabilityAnimation}
+              >
+                {playingStability() ? "Stop Bump" : "180N E-Stop"}
               </button>
             </div>
+          </div>
+
+          <div class="slider-row">
+            <span>Explode View</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(explodeFactor() * 100)}
+              onInput={(e) => setExplodeFactor(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="mono" style={{ "text-align": "right" }}>
+              {Math.round(explodeFactor() * 100)}%
+            </span>
           </div>
 
           <For each={activeEval().design.doors}>
@@ -330,7 +461,7 @@ export default function PreviewPage(props: PreviewPageProps) {
           </For>
         </div>
 
-        {/* Physical Tests: Structural FEA + MuJoCo Dynamics */}
+        {/* Physical Tests: Structural FEA + Modal + MuJoCo */}
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Physical Tests (FEA + MuJoCo)</h3>
@@ -340,35 +471,47 @@ export default function PreviewPage(props: PreviewPageProps) {
             </span>
           </div>
 
-          <div style={{ display: "flex", gap: "6px", "flex-wrap": "wrap", "margin-bottom": "10px" }}>
+          <div style={{ display: "flex", gap: "5px", "flex-wrap": "wrap", "margin-bottom": "8px" }}>
             <button
-              class={`btn ${showFeaOverlay() && selectedLoadCaseId() === "lateral-racking-conservative" ? "active" : ""}`}
+              class={`btn ${showFeaOverlay() && !playingModal() && selectedLoadCaseId() === "lateral-racking-conservative" ? "active" : ""}`}
               onClick={() => triggerFeaTest("lateral-racking-conservative")}
             >
               150N Racking
             </button>
             <button
-              class={`btn ${showFeaOverlay() && selectedLoadCaseId() === "gravity-roof-live-conservative" ? "active" : ""}`}
+              class={`btn ${showFeaOverlay() && !playingModal() && selectedLoadCaseId() === "gravity-roof-live-conservative" ? "active" : ""}`}
               onClick={() => triggerFeaTest("gravity-roof-live-conservative")}
             >
               200N Roof Live
             </button>
             <button
-              class={`btn ${showFeaOverlay() && selectedLoadCaseId() === "doors-open-cantilever-conservative" ? "active" : ""}`}
+              class={`btn ${showFeaOverlay() && !playingModal() && selectedLoadCaseId() === "doors-open-cantilever-conservative" ? "active" : ""}`}
               onClick={() => triggerFeaTest("doors-open-cantilever-conservative")}
             >
-              Doors Open Sag
+              Doors Open
             </button>
             <button
-              class={`btn ${playingHose() ? "active" : ""}`}
-              onClick={toggleHoseAnimation}
+              class={`btn ${showFeaOverlay() && !playingModal() && selectedLoadCaseId() === "door-handle-abuse-100n" ? "active" : ""}`}
+              onClick={() => triggerFeaTest("door-handle-abuse-100n")}
             >
-              MuJoCo Hose Sweep
+              Handle +100N
+            </button>
+            <button
+              class={`btn ${showFeaOverlay() && !playingModal() && selectedLoadCaseId() === "vacuum-suction-400pa" ? "active" : ""}`}
+              onClick={() => triggerFeaTest("vacuum-suction-400pa")}
+            >
+              Vacuum -400Pa
+            </button>
+            <button
+              class={`btn ${playingModal() ? "primary" : ""}`}
+              onClick={toggleModalAnimation}
+            >
+              {playingModal() ? "Stop Mode 1" : `Mode 1 (${activeEval().fea.first_modal_freq_hz}Hz)`}
             </button>
           </div>
 
-          <Show when={showFeaOverlay()}>
-            <div class="slider-row" style={{ "margin-bottom": "10px" }}>
+          <Show when={showFeaOverlay() && !playingModal()}>
+            <div class="slider-row" style={{ "margin-bottom": "8px" }}>
               <span>Disp. Scale</span>
               <input
                 type="range"
@@ -379,11 +522,13 @@ export default function PreviewPage(props: PreviewPageProps) {
               />
               <span class="mono">{feaScale()}×</span>
             </div>
-            <p style={{ margin: "0 0 10px", "font-size": "12px", color: "var(--muted)" }}>
-              <strong>{activeLoadCase().name}:</strong> max disp{" "}
+            <p style={{ margin: "0 0 8px", "font-size": "12px", color: "var(--muted)" }}>
+              <strong>{activeLoadCase().name}:</strong> max{" "}
               <span class="mono">{activeLoadCase().max_displacement_mm} mm</span> at{" "}
-              <span class="mono">{activeLoadCase().max_displacement_node}</span>, peak stress{" "}
-              <span class="mono">{activeLoadCase().max_beam_stress_mpa} MPa</span>.
+              <span class="mono">{activeLoadCase().max_displacement_node}</span> · stress{" "}
+              <span class="mono">{activeLoadCase().max_beam_stress_mpa} MPa</span> · peak joint{" "}
+              <span class="mono">{activeLoadCase().worst_joint_id}</span> (
+              {(activeLoadCase().max_joint_utilization * 100).toFixed(0)}%)
             </p>
           </Show>
 
@@ -423,26 +568,43 @@ export default function PreviewPage(props: PreviewPageProps) {
             </div>
           </div>
 
-          <div style={{ "font-size": "12px", color: "var(--muted)" }}>
-            <strong>Stability ({activeEval().mujoco.engine}):</strong> Tip-over push force{" "}
-            <span class="mono">
-              {activeEval().mujoco.stability_test.tip_over_push_force_n.toFixed(0)} N
-            </span>{" "}
-            · Tilt @ 150 N:{" "}
-            <span class="mono">
-              {activeEval().mujoco.stability_test.max_tilt_under_150n_deg.toFixed(2)}°
-            </span>
+          {/* Uncertainty Sensitivity */}
+          <div style={{ "font-size": "11px", color: "var(--muted)", "border-top": "1px solid var(--border)", "padding-top": "8px" }}>
+            <div style={{ "font-weight": 700, color: "#cbd5e1", "margin-bottom": "4px" }}>
+              Uncertainty Bounds (Unmeasured Specs)
+            </div>
+            <For each={activeEval().fea.sensitivity}>
+              {(s) => (
+                <div style={{ display: "flex", "justify-content": "space-between", gap: "6px", "margin-bottom": "3px" }}>
+                  <span>{s.metric}</span>
+                  <span class="mono">
+                    {s.low_value} / {s.nominal_value} / {s.high_value} {s.unit}
+                    {s.changes_pass_fail ? " ⚠" : ""}
+                  </span>
+                </div>
+              )}
+            </For>
           </div>
         </div>
 
         {/* Invariants Checklist */}
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Engineering Invariants</h3>
-            <span class="pill warn">{activeEval().scorecard.warnings_count} Advisory</span>
+            <h3 class="card-title">Invariants ({activeEval().invariants.length})</h3>
+            <div style={{ display: "flex", gap: "4px" }}>
+              {(["all", "fail", "hard"] as const).map((f) => (
+                <button
+                  class={`btn ${invFilter() === f ? "active" : ""}`}
+                  style={{ padding: "3px 8px", "font-size": "11px" }}
+                  onClick={() => setInvFilter(f)}
+                >
+                  {f === "all" ? "All" : f === "fail" ? "Issues" : "Hard"}
+                </button>
+              ))}
+            </div>
           </div>
           <div class="inv-list">
-            <For each={activeEval().invariants}>
+            <For each={filteredInvariants()}>
               {(inv) => (
                 <div class={`inv-row ${inv.status}`}>
                   <div>

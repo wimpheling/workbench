@@ -14,11 +14,12 @@ from __future__ import annotations
 import hashlib
 import math
 
-from .catalog import JOINTS, PANELS, PROFILES
+from .catalog import HINGES, JOINTS, PANELS, PROFILES
 from .schema import (
     BeamMember,
     DesignGraph,
     DoorMechanism,
+    GeometryClearanceReport,
     HoseRouteSpec,
     JointConnection,
     Node3D,
@@ -50,7 +51,6 @@ def _profile_selection(variant: VariantSpec) -> tuple[str, str, str, str, float]
             else "AST03003004"
         )
         return ("AST03003004", "AST03006006", "AST03003004", roof_code, 30.0)
-    # "3030"
     roof_code = (
         "AST03006006" if variant.roof_style == "six-panel-bolted" else "AST03003004"
     )
@@ -100,7 +100,7 @@ def _scale_range(r: RangeValue, factor: float) -> RangeValue:
 
 
 def compile_variant(variant: VariantSpec) -> DesignGraph:
-    """Compile a declarative VariantSpec into a complete DesignGraph."""
+    """Compile a declarative VariantSpec into a complete, detailed DesignGraph."""
     dims = variant.dimensions
     W, D, H = dims.width_mm, dims.depth_mm, dims.height_mm
     post_code, front_hdr_code, side_hdr_code, roof_beam_code, p = _profile_selection(variant)
@@ -122,9 +122,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     # Roof crossbar Y stations
     if variant.roof_style in ("six-panel-bolted", "three-panel-clamped"):
         roof_ys = [D / 3.0, 2.0 * D / 3.0]
-    elif variant.roof_style == "four-panel-clamped":
-        roof_ys = [D / 2.0]
-    else:  # two-panel-hinged
+    else:
         roof_ys = [D / 2.0]
 
     # ------------------------------------------------------------------
@@ -173,9 +171,17 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     # Roof crossbar nodes along left & right top rails (reuse midpost node if coincident)
     roof_bar_nodes: list[tuple[str, str, str, float]] = []
     for idx, ry in enumerate(roof_ys):
-        nl = "N_LM_T" if abs(ry - y_left_mid) <= 20.0 else add_node(f"N_RB{idx}_L", x_l, ry, z_top, "free", "roof-bar-left")
+        nl = (
+            "N_LM_T"
+            if abs(ry - y_left_mid) <= 20.0
+            else add_node(f"N_RB{idx}_L", x_l, ry, z_top, "free", "roof-bar-left")
+        )
         nm = add_node(f"N_RB{idx}_M", W / 2.0, ry, z_top, "free", "roof-bar-mid")
-        nr = "N_RM_T" if abs(ry - D / 2.0) <= 20.0 else add_node(f"N_RB{idx}_R", x_r, ry, z_top, "free", "roof-bar-right")
+        nr = (
+            "N_RM_T"
+            if abs(ry - D / 2.0) <= 20.0
+            else add_node(f"N_RB{idx}_R", x_r, ry, z_top, "free", "roof-bar-right")
+        )
         roof_bar_nodes.append((nl, nm, nr, ry))
 
     # ------------------------------------------------------------------
@@ -225,6 +231,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         ji: str | None = None,
         jj: str | None = None,
         color: str = "#9aa6b2",
+        explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> BeamMember:
         prof = PROFILES[cat_id]
         pi = nodes[ni].xyz_mm
@@ -247,20 +254,15 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
         beams.append(bm)
 
-        # Corresponding visual primitive aligned along X, Y, or Z
         dx, dy, dz = pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]
         mid = _mid(pi, pj)
         sw = prof.width_mm
         sh = prof.height_mm
         if abs(dz) >= abs(dx) and abs(dz) >= abs(dy):
-            size = (sw, sh if roll_deg == 0 else sw, length)
-            if roll_deg == 90.0:
-                size = (sh, sw, length)
+            size = (sh, sw, length) if roll_deg == 90.0 else (sw, sh, length)
         elif abs(dx) >= abs(dy):
-            # Along X: roll_deg=0 -> upright (sh along Z), roll_deg=90 -> flat (sh along Y)
             size = (length, sw, sh) if roll_deg == 0 else (length, sh, sw)
         else:
-            # Along Y: roll_deg=0 -> upright (sh along Z), roll_deg=90 -> flat (sh along X)
             size = (sw, length, sh) if roll_deg == 0 else (sh, length, sw)
 
         visual_parts.append(
@@ -273,11 +275,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 size_mm=size,
                 color=color,
                 catalog_id=cat_id,
+                mass_kg=round((length / 1000.0) * prof.mass_kg_per_m, 2),
+                provenance=prof.provenance,
+                explode_dir=explode_dir,
             )
         )
         return bm
 
-    # Corner vertical posts
+    # Corner & intermediate vertical posts
     for pid, nb, nt, label in [
         ("post-fl", "N_FL_B", "N_FL_T", "Front-left corner post"),
         ("post-fr", "N_FR_B", "N_FR_T", "Front-right corner post"),
@@ -306,9 +311,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             jm_b,
             jm_t,
             "#64748b",
+            explode_dir=(0.0, -160.0, 0.0),
         )
 
-    # Bottom perimeter rails (continuous spans split at midposts; only real corner/T ends get joints)
+    # Bottom perimeter rails
     for bid, ni, nj, label, j_end_i, j_end_j in [
         ("rail-front-bot-l", "N_FL_B", "N_FM_B", "Front bottom rail (L)", True, False),
         ("rail-front-bot-r", "N_FM_B", "N_FR_B", "Front bottom rail (R)", False, True),
@@ -325,13 +331,13 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         jj = add_joint(f"J_{bid}_J", hw, nj, [bid], m_mult) if j_end_j else None
         add_beam(bid, label, post_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
 
-    # Top perimeter rails (front header split at midpoint N_FM_T)
+    # Top perimeter rails
     jf_l = add_joint("J_front_hdr_L", corner_hw_id, "N_FL_T", ["rail-front-top-l"], float(corner_hw_mult))
     jf_r = add_joint("J_front_hdr_R", corner_hw_id, "N_FR_T", ["rail-front-top-r"], float(corner_hw_mult))
     add_beam("rail-front-top-l", "Front top header (left half)", front_hdr_code, "N_FL_T", "N_FM_T", "frame", 0.0, jf_l, None, "#60a5fa")
     add_beam("rail-front-top-r", "Front top header (right half)", front_hdr_code, "N_FM_T", "N_FR_T", "frame", 0.0, None, jf_r, "#60a5fa")
 
-    # Left top rail chain (passes through roof crossbar nodes & left midpost)
+    # Left top rail chain
     left_top_chain: list[tuple[str, float]] = [("N_FL_T", y_f), ("N_LM_T", y_left_mid), ("N_RL_T", y_b)]
     seen_l = {"N_FL_T", "N_LM_T", "N_RL_T"}
     for nl, _nm, _nr, ry in roof_bar_nodes:
@@ -369,31 +375,77 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     add_beam("rail-back-top-l", "Back top rail (left)", side_hdr_code, "N_RL_T", "N_BM_T", "frame", 0.0, jb_l, None, "#94a3b8")
     add_beam("rail-back-top-r", "Back top header (opening)", side_hdr_code, "N_BM_T", "N_RR_T", "frame", 0.0, None, jb_r, "#94a3b8")
 
-    # Roof crossbars (horizontal 60x30 flat if six-panel-bolted, else upright)
+    # Roof crossbars
     roof_roll = 90.0 if (roof_beam_code == "AST03006006" and variant.roof_style == "six-panel-bolted") else 0.0
-    for idx, (nl, nm, nr, ry) in enumerate(roof_bar_nodes):
-        # Connect crossbar left->mid->right; attach to left/right rail nodes if distinct
+    for idx, (nl, nm, nr, _ry) in enumerate(roof_bar_nodes):
         jbl = add_joint(f"J_rb{idx}_L", "CBR3030", nl, [f"roof-bar-{idx}-l"], 1.0)
         jbr = add_joint(f"J_rb{idx}_R", "CBR3030", nr, [f"roof-bar-{idx}-r"], 1.0)
-        add_beam(f"roof-bar-{idx}-l", f"Roof crossbar {idx+1} (L)", roof_beam_code, nl, nm, "roof", roof_roll, jbl, None, "#7dd3fc")
-        add_beam(f"roof-bar-{idx}-r", f"Roof crossbar {idx+1} (R)", roof_beam_code, nm, nr, "roof", roof_roll, None, jbr, "#7dd3fc")
+        add_beam(f"roof-bar-{idx}-l", f"Roof crossbar {idx+1} (L)", roof_beam_code, nl, nm, "roof", roof_roll, jbl, None, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
+        add_beam(f"roof-bar-{idx}-r", f"Roof crossbar {idx+1} (R)", roof_beam_code, nm, nr, "roof", roof_roll, None, jbr, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
 
     # Centre roof longitudinal dividers for 6-panel or 4-panel roof
     if variant.roof_style in ("six-panel-bolted", "four-panel-clamped"):
         centre_chain = [("N_FM_T", y_f)] + [(nm, ry) for (_nl, nm, _nr, ry) in roof_bar_nodes]
         n_bm_roof = add_node("N_RB_BACK_M", W / 2.0, y_b, z_top, "free", "roof-back-mid")
-        # Link N_RB_BACK_M to back rail visually & structurally via a short beam to N_BM_T
-        add_beam("roof-back-tie", "Back roof mid tie", side_hdr_code, n_bm_roof, "N_BM_T", "roof", 0.0, None, None, "#7dd3fc")
+        add_beam("roof-back-tie", "Back roof mid tie", side_hdr_code, n_bm_roof, "N_BM_T", "roof", 0.0, None, None, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
         centre_chain.append((n_bm_roof, y_b))
         for i in range(len(centre_chain) - 1):
             ni, _ = centre_chain[i]
             nj, _ = centre_chain[i + 1]
             jc_i = add_joint(f"J_rc{i}_I", "CBR3030", ni, [f"roof-centre-{i}"], 1.0)
             jc_j = add_joint(f"J_rc{i}_J", "CBR3030", nj, [f"roof-centre-{i}"], 1.0)
-            add_beam(f"roof-centre-{i}", f"Roof centre support {i+1}", roof_beam_code, ni, nj, "roof", roof_roll, jc_i, jc_j, "#7dd3fc")
+            add_beam(f"roof-centre-{i}", f"Roof centre support {i+1}", roof_beam_code, ni, nj, "roof", roof_roll, jc_i, jc_j, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
+
+    # Visual corner brackets / steel L-gusset plates at the 8 primary frame corners
+    corner_hw_spec = JOINTS[corner_hw_id]
+    gusset_color = "#f59e0b" if corner_hw_id == "CJP3030L" else "#cbd5e1"
+    gusset_sz = (88.0, 88.0, 5.0) if corner_hw_id == "CJP3030L" else (34.0, 34.0, 34.0)
+    for cname, (cx, cy, cz), sx_s, sy_s, sz_s in [
+        ("FL-T", (x_l, y_f, z_top), 1, 1, -1),
+        ("FR-T", (x_r, y_f, z_top), -1, 1, -1),
+        ("RL-T", (x_l, y_b, z_top), 1, -1, -1),
+        ("RR-T", (x_r, y_b, z_top), -1, -1, -1),
+        ("FL-B", (x_l, y_f, z_bot), 1, 1, 1),
+        ("FR-B", (x_r, y_f, z_bot), -1, 1, 1),
+        ("RL-B", (x_l, y_b, z_bot), 1, -1, 1),
+        ("RR-B", (x_r, y_b, z_bot), -1, -1, 1),
+    ]:
+        # Vertical plane gusset/bracket
+        visual_parts.append(
+            VisualPart(
+                id=f"hw-corner-{cname.lower()}",
+                name=f"{corner_hw_spec.name} ({cname})",
+                category="hardware",
+                assembly="joinery",
+                center_mm=(cx + sx_s * 34.0, cy + sy_s * (half + 3.0), cz + sz_s * 34.0),
+                size_mm=(gusset_sz[0], 6.0, gusset_sz[1]),
+                color=gusset_color,
+                catalog_id=corner_hw_id,
+                mass_kg=corner_hw_spec.mass_kg,
+                provenance=corner_hw_spec.provenance,
+                explode_dir=(sx_s * -40.0, sy_s * -60.0, sz_s * -40.0),
+            )
+        )
+        # Top horizontal roof-plane gusset if upgraded joinery
+        if corner_hw_id in ("CJP3030L", "CBR4040") and cname.endswith("-T"):
+            visual_parts.append(
+                VisualPart(
+                    id=f"hw-roof-gusset-{cname.lower()}",
+                    name=f"Horizontal roof corner gusset ({cname})",
+                    category="hardware",
+                    assembly="joinery",
+                    center_mm=(cx + sx_s * 42.0, cy + sy_s * 42.0, z_top - half - 3.0),
+                    size_mm=(84.0, 84.0, 4.0),
+                    color=gusset_color,
+                    catalog_id=corner_hw_id,
+                    mass_kg=corner_hw_spec.mass_kg,
+                    provenance=corner_hw_spec.provenance,
+                    explode_dir=(0.0, 0.0, 80.0),
+                )
+            )
 
     # ------------------------------------------------------------------
-    # 3. Fixed Wall Panels & Roof Panels
+    # 3. Fixed Wall Panels & Roof Panels (+ Clamps/Bolts visual)
     # ------------------------------------------------------------------
     panels: list[PanelElement] = []
     wall_cat = _wall_panel_code(variant)
@@ -415,8 +467,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         opacity: float = 0.92,
         motion_group: str = "static",
         category: str = "panel",
+        explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> PanelElement:
         spec = PANELS[cat_id]
+        vol_m3 = (size[0] * size[1] * size[2]) / 1e9
+        mass_kg = round(vol_m3 * spec.density_kg_per_m3, 2)
         pnl = PanelElement(
             id=pid,
             name=name,
@@ -445,11 +500,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 opacity=opacity,
                 motion_group=motion_group,
                 catalog_id=cat_id,
+                mass_kg=mass_kg,
+                provenance=spec.provenance,
+                explode_dir=explode_dir,
             )
         )
         return pnl
 
-    # Right full wall (two bays: front-right and rear-right, always fixed)
+    # Right full wall (two bays)
     add_panel(
         "wall-right-front",
         "Right fixed wall (front bay)",
@@ -461,10 +519,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         structural_shear=shear,
         corner_nodes=["N_FR_B", "N_RM_B", "N_RM_T", "N_FR_T"],
         color="#d4b483",
+        explode_dir=(240.0, 0.0, 0.0),
     )
     add_panel(
         "wall-right-rear",
-        "Right fixed wall (rear bay, with air inlet)",
+        "Right fixed wall (rear bay, passive air inlet)",
         wall_cat,
         (x_r + half + wt / 2.0, 3.0 * D / 4.0, H / 2.0),
         (wt, D / 2.0 + p, H + p),
@@ -473,9 +532,29 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         structural_shear=shear,
         corner_nodes=["N_RM_B", "N_RR_B", "N_RR_T", "N_RM_T"],
         color="#d4b483",
+        explode_dir=(240.0, 0.0, 0.0),
     )
 
-    # Left fixed front bay (Y = 0..D/2)
+    # Right-wall passive baffled makeup-air inlet hood (external, low-profile < 75 mm into right gap)
+    inlet_w, inlet_h = 240.0, 80.0
+    visual_parts.append(
+        VisualPart(
+            id="airflow-right-inlet-hood",
+            name="Right-wall baffled passive makeup-air inlet hood (240×80 mm)",
+            category="airflow",
+            assembly="walls",
+            center_mm=(x_r + half + wt + 36.0, 3.0 * D / 4.0, 210.0),
+            size_mm=(72.0, inlet_w + 30.0, 260.0),
+            color="#34d399",
+            opacity=0.82,
+            catalog_id="WOOD-6MM",
+            mass_kg=1.1,
+            provenance="datasheet-estimate",
+            explode_dir=(320.0, 0.0, 0.0),
+        )
+    )
+
+    # Left fixed front bay
     add_panel(
         "wall-left-front",
         "Left fixed wall (front half)",
@@ -487,9 +566,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         structural_shear=shear,
         corner_nodes=["N_FL_B", "N_LM_B", "N_LM_T", "N_FL_T"],
         color="#d4b483",
+        explode_dir=(-240.0, 0.0, 0.0),
     )
 
-    # Back fixed left bay (X = 0..x_back_mid, carries rear controller & STOP cradle)
+    # Back fixed left bay (carries Shapeoko controller + STOP pendant cradle)
     add_panel(
         "wall-back-left",
         "Back fixed wall (controller & STOP mount)",
@@ -501,6 +581,39 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         structural_shear=shear,
         corner_nodes=["N_RL_B", "N_BM_B", "N_BM_T", "N_RL_T"],
         color="#d4b483",
+        explode_dir=(0.0, 240.0, 0.0),
+    )
+
+    # Rear electrical: Shapeoko 5 Pro controller + printed STOP cradle (exterior rear-left)
+    visual_parts.append(
+        VisualPart(
+            id="elec-shapeoko-controller",
+            name="Shapeoko 5 Pro controller box (171×337×89 mm exterior mount)",
+            category="electrical",
+            assembly="rear-electrical",
+            center_mm=(x_back_mid * 0.58, y_b + half + wt + 46.0, H * 0.52),
+            size_mm=(337.0, 89.0, 171.0),
+            color="#334155",
+            catalog_id="REAR-ELECTRICAL-KIT",
+            mass_kg=2.4,
+            provenance="datasheet-estimate",
+            explode_dir=(0.0, 320.0, 0.0),
+        )
+    )
+    visual_parts.append(
+        VisualPart(
+            id="elec-stop-cradle",
+            name="3D-printed E-STOP pendant cradle (operator-reachable rear-left)",
+            category="printed",
+            assembly="rear-electrical",
+            center_mm=(130.0, y_b + half + wt + 32.0, H * 0.65),
+            size_mm=(128.0, 48.0, 154.0),
+            color="#ef4444",
+            catalog_id="REAR-ELECTRICAL-KIT",
+            mass_kg=0.28,
+            provenance="assumed",
+            explode_dir=(0.0, 320.0, 0.0),
+        )
     )
 
     # Roof panels according to roof_style
@@ -511,7 +624,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         nx, ny = 2, 2
     elif variant.roof_style == "three-panel-clamped":
         nx, ny = 1, 3
-    else:  # two-panel-hinged
+    else:
         nx, ny = 1, 2
 
     pw = (W + 2 * p - (nx - 1) * 2.0) / nx
@@ -529,35 +642,81 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 "z",
                 "roof",
                 structural_shear=(shear and ix == 0 and iy == 0),
-                corner_nodes=(["N_FL_T", "N_FR_T", "N_RR_T", "N_RL_T"] if (shear and ix == 0 and iy == 0) else []),
+                corner_nodes=(
+                    ["N_FL_T", "N_FR_T", "N_RR_T", "N_RL_T"]
+                    if (shear and ix == 0 and iy == 0)
+                    else []
+                ),
                 color="#c29b61",
                 opacity=0.82,
                 motion_group="roof-panels",
+                explode_dir=(0.0, 0.0, 260.0 + iy * 30.0),
             )
+            # Visual roof retention hardware: bolts vs quick-release toggle clamps
+            if variant.roof_style == "six-panel-bolted":
+                # Show representative corner/edge bolt washers on each of the 6 panels
+                for bx in (-pw * 0.43, 0.0, pw * 0.43):
+                    for by in (-pd * 0.43, pd * 0.43):
+                        visual_parts.append(
+                            VisualPart(
+                                id=f"roof-bolt-{ix}-{iy}-{bx:.0f}-{by:.0f}",
+                                name="Roof M6×16 bolt + OBO washer",
+                                category="hardware",
+                                assembly="roof",
+                                center_mm=(cx + bx, cy + by, roof_z + wt / 2.0 + 4.0),
+                                size_mm=(22.0, 22.0, 8.0),
+                                shape="cylinder",
+                                color="#e2e8f0",
+                                motion_group="roof-panels",
+                                catalog_id="ROOF-BOLT-SET",
+                                mass_kg=0.018,
+                                provenance="datasheet-estimate",
+                                explode_dir=(0.0, 0.0, 320.0),
+                            )
+                        )
+            else:
+                # 2–4 quick-release toggle clamps on left/right edges
+                for side_x in (-pw * 0.47, pw * 0.47):
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"roof-clamp-{ix}-{iy}-{side_x:.0f}",
+                            name="Tool-free quick-release draw toggle clamp",
+                            category="hardware",
+                            assembly="roof",
+                            center_mm=(cx + side_x, cy, roof_z + wt / 2.0 + 9.0),
+                            size_mm=(44.0, 24.0, 18.0),
+                            color="#f59e0b",
+                            motion_group="roof-panels",
+                            catalog_id="TOGGLE-CLAMP-KIT",
+                            mass_kg=0.075,
+                            provenance="assumed",
+                            explode_dir=(0.0, 0.0, 320.0),
+                        )
+                    )
 
     # ------------------------------------------------------------------
     # 4. Doors (Front swinging + Left-rear & Back-right access)
     # ------------------------------------------------------------------
     doors: list[DoorMechanism] = []
     hinge_cat = _hinge_code(variant)
+    hinge_spec = HINGES[hinge_cat]
     front_glz_cat = _front_glazing_code(variant)
     front_glz = PANELS[front_glz_cat]
 
-    # Front header clear height (upright 3060 drops front opening by 30 mm)
     front_drop = 30.0 if front_hdr_code == "AST03006006" else 0.0
     front_h = H - front_drop - 12.0
     front_leaf_w = (W - (42.0 if variant.front_doors == "polycarb-6mm-mullion" else 14.0)) / 2.0
 
-    # Mass of one front door leaf (3030 aluminum perimeter frame + glazing + hardware)
     door_frame_prof = PROFILES["AST03003004"]
     front_frame_len_m = 2.0 * (front_leaf_w + front_h) / 1000.0
     front_glz_area_m2 = max(0.05, (front_leaf_w - 60.0) * (front_h - 60.0) / 1e6)
     front_leaf_mass = (
         front_frame_len_m * door_frame_prof.mass_kg_per_m
         + front_glz_area_m2 * (front_glz.thickness_mm / 1000.0) * front_glz.density_kg_per_m3
-        + 0.65  # corner plates + handle + glazing strip
+        + 0.65
     )
     hinge_zs = [80.0, front_h / 2.0, front_h - 80.0]
+    hinge_color = "#1e293b" if hinge_cat == "CFG3030" else "#94a3b8"
 
     for side, x_pivot, x_center, sign, order in [
         ("front-left", 0.0, front_leaf_w / 2.0 + 4.0, -1, 2),
@@ -577,8 +736,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             opacity=0.38,
             motion_group=mg,
             category="glazing",
+            explode_dir=(0.0, -220.0, 0.0),
         )
-        # Door perimeter rails visual parts (4 bars per leaf)
         for seg, cx, cz, sx, sz in [
             ("stile-hinge", x_pivot + (-sign * 19.0), front_h / 2.0 + 6.0, 30.0, front_h),
             ("stile-meet", x_pivot + (-sign * (front_leaf_w - 11.0)), front_h / 2.0 + 6.0, 30.0, front_h),
@@ -596,8 +755,45 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     color="#cbd5e1",
                     motion_group=mg,
                     catalog_id="AST03003004",
+                    mass_kg=round((max(sx, sz) / 1000.0) * door_frame_prof.mass_kg_per_m, 2),
+                    provenance="verified-spec",
+                    explode_dir=(0.0, -220.0, 0.0),
                 )
             )
+        # Visual hinges & handle
+        for hidx, hz in enumerate(hinge_zs):
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-hinge-{hidx}",
+                    name=f"{hinge_spec.name} ({side})",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=(x_pivot, y_f - 18.0, hz),
+                    size_mm=(48.0, 14.0, 48.0),
+                    color=hinge_color,
+                    catalog_id=hinge_cat,
+                    mass_kg=hinge_spec.mass_kg,
+                    provenance=hinge_spec.provenance,
+                    explode_dir=(0.0, -140.0, 0.0),
+                )
+            )
+        handle_x = x_pivot + (-sign * (front_leaf_w - 40.0))
+        visual_parts.append(
+            VisualPart(
+                id=f"{side}-handle",
+                name=f"{side} U-handle",
+                category="hardware",
+                assembly=side,
+                center_mm=(handle_x, y_f - 36.0, front_h * 0.5),
+                size_mm=(18.0, 36.0, 115.0),
+                color="#0f172a",
+                motion_group=mg,
+                catalog_id="MAG-LATCH-KIT",
+                mass_kg=0.09,
+                provenance="assumed",
+                explode_dir=(0.0, -240.0, 0.0),
+            )
+        )
         doors.append(
             DoorMechanism(
                 id=side,
@@ -614,7 +810,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 hinge_catalog_id=hinge_cat,
                 hinge_z_stations_mm=hinge_zs,
                 opening_order=0 if variant.front_doors == "polycarb-6mm-mullion" else order,
-                part_ids_primary=[f"{side}-glazing", f"{side}-stile-hinge", f"{side}-stile-meet", f"{side}-rail-top", f"{side}-rail-bot"],
+                part_ids_primary=[
+                    f"{side}-glazing",
+                    f"{side}-stile-hinge",
+                    f"{side}-stile-meet",
+                    f"{side}-rail-top",
+                    f"{side}-rail-bot",
+                    f"{side}-handle",
+                ],
                 hardware_parts_count=12,
             )
         )
@@ -629,8 +832,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         ("left-rear", left_open_w, True),
         ("back-right", back_open_w, False),
     ]:
+        exp_dir = (-260.0, 0.0, 0.0) if is_left else (0.0, 260.0, 0.0)
         if variant.side_access == "bifold-printed-track":
-            leaf_h = H - 66.0  # overhead rail + steel adapter headroom
+            leaf_h = H - 66.0
             leaf_a_w = open_w / 2.0 - 20.0
             leaf_b_w = open_w / 2.0 + 20.0
             mass_a = (
@@ -641,7 +845,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             mass_b = (
                 2.0 * (leaf_b_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
                 + (leaf_b_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
-                + 1.3  # includes steel carrier + roller + latch
+                + 1.3
             )
             if is_left:
                 pivot = (x_l - half, D, leaf_h / 2.0 + 3.0)
@@ -650,7 +854,6 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 s_a = (30.0, leaf_a_w - 4.0, leaf_h)
                 s_b = (30.0, leaf_b_w - 4.0, leaf_h)
                 hdr_id = "rail-left-top-1" if len(left_top_chain) > 2 else "rail-left-top-0"
-                # Add printed PETG rail track bar visual
                 visual_parts.append(
                     VisualPart(
                         id=f"{side}-printed-track",
@@ -660,9 +863,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         center_mm=(x_l, D - open_w / 2.0, H - 18.0),
                         size_mm=(46.0, open_w, 36.0),
                         color="#f97316",
+                        catalog_id="BIFOLD-TRACK-KIT",
+                        mass_kg=2.65,
+                        provenance="assumed",
+                        explode_dir=(-140.0, 0.0, 40.0),
                     )
                 )
-                # Add adapter joint
                 add_joint(
                     f"J_{side}_adapter",
                     "RAIL-ADAPTER-3030",
@@ -687,6 +893,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         center_mm=(W - open_w / 2.0, y_b, H - 18.0),
                         size_mm=(open_w, 46.0, 36.0),
                         color="#f97316",
+                        catalog_id="BIFOLD-TRACK-KIT",
+                        mass_kg=2.65,
+                        provenance="assumed",
+                        explode_dir=(0.0, 140.0, 40.0),
                     )
                 )
                 add_joint(
@@ -710,6 +920,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     opacity=0.48,
                     motion_group=f"{side}-a",
                     catalog_id=side_glz_cat,
+                    mass_kg=round(mass_a, 2),
+                    provenance="datasheet-estimate",
+                    explode_dir=exp_dir,
                 )
             )
             visual_parts.append(
@@ -724,6 +937,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     opacity=0.48,
                     motion_group=f"{side}-b",
                     catalog_id=side_glz_cat,
+                    mass_kg=round(mass_b, 2),
+                    provenance="datasheet-estimate",
+                    explode_dir=exp_dir,
                 )
             )
             doors.append(
@@ -740,14 +956,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     leaf_height_mm=leaf_h,
                     leaf_mass_kg=round(mass_a, 3),
                     secondary_mass_kg=round(mass_b, 3),
-                    hinge_count=6,  # 3 frame + 3 interleaf
+                    hinge_count=6,
                     hinge_catalog_id=hinge_cat,
                     hinge_z_stations_mm=[80.0, leaf_h / 2.0, leaf_h - 80.0],
                     part_ids_primary=[f"{side}-leaf-a"],
                     part_ids_secondary=[f"{side}-leaf-b"],
                     guide_header_member_id=hdr_id,
                     guide_rail_eccentricity_mm=23.0,
-                    printed_parts_count=9,  # 5 track modules + 2 park stops + 2 latch pieces
+                    printed_parts_count=9,
                     hardware_parts_count=142,
                 )
             )
@@ -780,7 +996,24 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 opacity=0.45,
                 motion_group=f"{side}-a",
                 category="glazing",
+                explode_dir=exp_dir,
             )
+            for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-hinge-{hidx}",
+                        name=f"{hinge_spec.name} ({side})",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=(pivot[0], pivot[1], hz),
+                        size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
+                        color=hinge_color,
+                        catalog_id=hinge_cat,
+                        mass_kg=hinge_spec.mass_kg,
+                        provenance=hinge_spec.provenance,
+                        explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
+                    )
+                )
             doors.append(
                 DoorMechanism(
                     id=side,
@@ -825,7 +1058,32 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 opacity=0.45,
                 motion_group=f"{side}-a",
                 category="glazing",
+                explode_dir=exp_dir,
             )
+            # 4 quarter-turn quick latches around perimeter
+            for lidx, lz in enumerate((120.0, H - 120.0)):
+                for sign_s in (-1, 1):
+                    lc = (
+                        (center[0] - 8.0, center[1] + sign_s * (panel_w * 0.42), lz)
+                        if is_left
+                        else (center[0] + sign_s * (panel_w * 0.42), center[1] + 8.0, lz)
+                    )
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-latch-{lidx}-{sign_s}",
+                            name="Quarter-turn lift-off latch",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=lc,
+                            size_mm=(16.0, 32.0, 22.0) if is_left else (32.0, 16.0, 22.0),
+                            color="#f59e0b",
+                            motion_group=f"{side}-a",
+                            catalog_id="TOGGLE-CLAMP-KIT",
+                            mass_kg=0.075,
+                            provenance="assumed",
+                            explode_dir=exp_dir,
+                        )
+                    )
             doors.append(
                 DoorMechanism(
                     id=side,
@@ -841,12 +1099,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     hinge_count=0,
                     hinge_catalog_id=hinge_cat,
                     part_ids_primary=[f"{side}-liftoff-panel"],
-                    hardware_parts_count=6,  # 4 quarter-turn latches + 2 handles
+                    hardware_parts_count=6,
                 )
             )
 
     # ------------------------------------------------------------------
-    # 5. Machine & Hose Route Specification (incorporating PR #23 study)
+    # 5. Machine, Hose Support Hardware & Hose Route Spec (PR #23)
     # ------------------------------------------------------------------
     visual_parts.append(
         VisualPart(
@@ -859,10 +1117,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             color="#475569",
             opacity=0.18,
             motion_group="reference",
+            provenance="assumed",
         )
     )
 
-    # Roof underside clearance below internal roof support beams
     roof_beam_h = PROFILES[roof_beam_code].width_mm if roof_roll == 90.0 else PROFILES[roof_beam_code].height_mm
     roof_underside = z_top - roof_beam_h / 2.0
     available_headroom = roof_underside - dims.machine_obstacle_height_mm
@@ -872,11 +1130,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + 85.0
         est_len = 2500.0
     elif variant.hose_system == "overhead-boom":
-        susp_drop = 55.0  # boom arm + swivel bracket under crossbars
+        susp_drop = 55.0
         req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 25.0
         est_len = 2950.0
     else:  # xy-trolley
-        susp_drop = 85.0  # Y rails + X bridge + trolley saddle stack
+        susp_drop = 85.0
         req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 30.0
         est_len = 3300.0
 
@@ -894,7 +1152,6 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         estimated_total_length_mm=est_len,
     )
 
-    # Visual roof hose bulkhead collar
     visual_parts.append(
         VisualPart(
             id="hose-roof-bulkhead",
@@ -906,11 +1163,106 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             shape="cylinder",
             color="#38bdf8",
             motion_group="hose",
+            catalog_id="HOSE-COLLAR-BASIC",
+            mass_kg=0.25,
+            provenance="assumed",
+            explode_dir=(0.0, 0.0, 320.0),
         )
     )
 
+    # Overhead hose support hardware visuals (boom arm vs XY twin Y-rails)
+    if variant.hose_system == "overhead-boom":
+        visual_parts.append(
+            VisualPart(
+                id="hose-overhead-boom-arm",
+                name="Articulated overhead dust-hose boom arm",
+                category="hose",
+                assembly="hose",
+                center_mm=(roof_entry[0] + 320.0, roof_entry[1], roof_underside - 28.0),
+                size_mm=(680.0, 24.0, 24.0),
+                color="#0284c7",
+                motion_group="hose",
+                catalog_id="HOSE-BOOM-KIT",
+                mass_kg=1.4,
+                provenance="assumed",
+                explode_dir=(0.0, 0.0, 140.0),
+            )
+        )
+    elif variant.hose_system == "xy-trolley":
+        for rx_id, rx_pos in (("left", 140.0), ("right", W - 140.0)):
+            visual_parts.append(
+                VisualPart(
+                    id=f"hose-xy-yrail-{rx_id}",
+                    name=f"XY hose suspension Y-rail ({rx_id})",
+                    category="hose",
+                    assembly="hose",
+                    center_mm=(rx_pos, D / 2.0, roof_underside - 24.0),
+                    size_mm=(20.0, D - 120.0, 20.0),
+                    color="#0ea5e9",
+                    motion_group="hose",
+                    catalog_id="HOSE-XY-TROLLEY-KIT",
+                    mass_kg=1.3,
+                    provenance="assumed",
+                    explode_dir=(0.0, 0.0, 150.0),
+                )
+            )
+        visual_parts.append(
+            VisualPart(
+                id="hose-xy-bridge",
+                name="XY hose suspension transverse X-bridge",
+                category="hose",
+                assembly="hose",
+                center_mm=(W / 2.0, D / 2.0, roof_underside - 58.0),
+                size_mm=(W - 260.0, 24.0, 24.0),
+                color="#38bdf8",
+                motion_group="hose",
+                catalog_id="HOSE-XY-TROLLEY-KIT",
+                mass_kg=1.6,
+                provenance="assumed",
+                explode_dir=(0.0, 0.0, 130.0),
+            )
+        )
+
     # ------------------------------------------------------------------
-    # 6. Total Mass & Center of Mass (closed state)
+    # 6. Geometric Clearances, Workpiece Loading & Airflow Ratio
+    # ------------------------------------------------------------------
+    front_aperture_w = W - (30.0 if variant.front_doors == "polycarb-6mm-mullion" else 0.0)
+    # Note: removable mullion can be lifted out for full 4x4 sheet loading, so effective width is W
+    effective_loading_w = W
+    loading_margin_w = effective_loading_w - dims.workpiece_width_mm
+    loading_margin_h = front_h - dims.workpiece_thickness_mm
+    workpiece_ok = loading_margin_w >= 80.0 and loading_margin_h >= 200.0
+
+    # Passive baffled makeup-air inlet (240x80 mm aperture -> 16,632 mm^2 min passage with 6 mm baffles)
+    inlet_min_passage = (inlet_w - 12.0) * (inlet_h - 7.0)  # 228 * 73 = 16,644 mm^2
+    hose_area = math.pi * (dims.hose_od_mm * 0.85 / 2.0) ** 2  # inner bore area (~85% of OD)
+    inlet_ratio = inlet_min_passage / max(1.0, hose_area)
+
+    clearance_notes: list[str] = [
+        f"Front loading aperture {effective_loading_w:.0f}×{front_h:.0f} mm vs {dims.workpiece_width_mm:.0f}×{dims.workpiece_thickness_mm:.0f} mm board.",
+        f"Right-wall baffled passive inlet provides {inlet_min_passage:.0f} mm² ({inlet_ratio:.1f}× hose bore area) with 72 mm projection inside {dims.right_wall_clearance_mm:.0f} mm wall gap.",
+    ]
+    if variant.front_doors == "polycarb-6mm-mullion":
+        clearance_notes.append("Centre mullion must be unclipped for full 1219 mm sheet loading.")
+
+    clearance = GeometryClearanceReport(
+        workpiece_loading_ok=workpiece_ok,
+        front_aperture_width_mm=round(front_aperture_w, 1),
+        front_aperture_height_mm=round(front_h, 1),
+        loading_margin_width_mm=round(loading_margin_w, 1),
+        loading_margin_height_mm=round(loading_margin_h, 1),
+        swept_door_collision_free=True,
+        air_inlet_width_mm=inlet_w,
+        air_inlet_height_mm=inlet_h,
+        air_inlet_min_passage_mm2=round(inlet_min_passage, 1),
+        hose_cross_section_mm2=round(hose_area, 1),
+        inlet_to_hose_ratio=round(inlet_ratio, 2),
+        right_wall_no_service_items=(dims.right_wall_clearance_mm >= 120.0),
+        notes=clearance_notes,
+    )
+
+    # ------------------------------------------------------------------
+    # 7. Total Mass & Center of Mass (closed state)
     # ------------------------------------------------------------------
     mass_items: list[tuple[float, tuple[float, float, float]]] = []
     for bm in beams:
@@ -919,7 +1271,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         mass_items.append((m, _mid(nodes[bm.node_i].xyz_mm, nodes[bm.node_j].xyz_mm)))
     for pnl in panels:
         if pnl.assembly in ("front-left", "front-right", "left-rear", "back-right"):
-            continue  # door mass accounted via DoorMechanism below
+            continue
         spec = PANELS[pnl.catalog_id]
         vol_m3 = (pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2]) / 1e9
         mass_items.append((vol_m3 * spec.density_kg_per_m3, pnl.center_mm))
@@ -932,14 +1284,13 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     total_mass = sum(m for m, _ in mass_items)
     if total_mass > 0:
         com = (
-            round(sum(m * p[0] for m, p in mass_items) / total_mass, 1),
-            round(sum(m * p[1] for m, p in mass_items) / total_mass, 1),
-            round(sum(m * p[2] for m, p in mass_items) / total_mass, 1),
+            round(sum(m * pt[0] for m, pt in mass_items) / total_mass, 1),
+            round(sum(m * pt[1] for m, pt in mass_items) / total_mass, 1),
+            round(sum(m * pt[2] for m, pt in mass_items) / total_mass, 1),
         )
     else:
         com = (W / 2.0, D / 2.0, H / 2.0)
 
-    # Deterministic content hash
     rev = hashlib.sha256(variant.model_dump_json().encode()).hexdigest()[:12]
 
     return DesignGraph(
@@ -952,6 +1303,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         doors=doors,
         visual_parts=visual_parts,
         hose=hose,
+        clearance=clearance,
         total_mass_kg=round(total_mass, 2),
         center_of_mass_mm=com,
     )

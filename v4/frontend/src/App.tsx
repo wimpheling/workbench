@@ -1,15 +1,34 @@
-import { For, Show, createMemo, createSignal, onMount } from "solid-js";
-import { compareVariantsApi, fetchPresetComparison, fetchVariantsMetadata } from "./api";
+import { For, Show, createEffect, createMemo, createSignal, onMount } from "solid-js";
+import { compareVariantsApi, fetchVariantsMetadata } from "./api";
 import BomPage from "./pages/BomPage";
 import EvalsPage from "./pages/EvalsPage";
 import PreviewPage from "./pages/PreviewPage";
 import type { OptionChoice, VariantEvaluation, VariantSpec } from "./types";
 
 type PageTab = "preview" | "bom" | "evals";
+const CUSTOM_STORAGE_KEY = "workbench_v4_custom_variants";
+
+function readInitialTab(): PageTab {
+  const hash = window.location.hash.replace("#", "").toLowerCase();
+  if (hash === "bom" || hash === "evals" || hash === "preview") return hash;
+  return "preview";
+}
+
+function loadSavedCustomVariants(): VariantSpec[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as VariantSpec[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
-  const [page, setPage] = createSignal<PageTab>("preview");
+  const [page, setPage] = createSignal<PageTab>(readInitialTab());
   const [evaluations, setEvaluations] = createSignal<VariantEvaluation[]>([]);
+  const [presetIds, setPresetIds] = createSignal<string[]>([]);
   const [recommendedId, setRecommendedId] = createSignal("");
   const [paretoIds, setParetoIds] = createSignal<string[]>([]);
   const [selectedId, setSelectedId] = createSignal("");
@@ -18,13 +37,20 @@ export default function App() {
   const [evaluatingCustom, setEvaluatingCustom] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
+  createEffect(() => {
+    window.location.hash = page();
+  });
+
   onMount(async () => {
     try {
-      const [meta, cmp] = await Promise.all([
-        fetchVariantsMetadata(),
-        fetchPresetComparison(),
-      ]);
+      const meta = await fetchVariantsMetadata();
       setOptions(meta.options);
+      setPresetIds(meta.presets.map((p) => p.id));
+
+      const savedCustom = loadSavedCustomVariants().filter(
+        (c) => !meta.presets.some((p) => p.id === c.id)
+      );
+      const cmp = await compareVariantsApi([...meta.presets, ...savedCustom]);
       setEvaluations(cmp.evaluations);
       setRecommendedId(cmp.recommended_variant_id);
       setParetoIds(cmp.pareto_frontier_ids);
@@ -42,13 +68,24 @@ export default function App() {
       evaluations()[0]
   );
 
+  function persistCustoms(allSpecs: VariantSpec[]) {
+    const presets = new Set(presetIds());
+    const customs = allSpecs.filter((s) => !presets.has(s.id));
+    try {
+      window.localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(customs));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
   async function handleAddCustomVariant(spec: VariantSpec) {
     try {
       setEvaluatingCustom(true);
       setError(null);
       const currentSpecs = evaluations().map((e) => e.design.variant);
-      const filtered = currentSpecs.filter((s) => s.id !== spec.id);
-      const cmp = await compareVariantsApi([...filtered, spec]);
+      const nextSpecs = [...currentSpecs.filter((s) => s.id !== spec.id), spec];
+      const cmp = await compareVariantsApi(nextSpecs);
+      persistCustoms(nextSpecs);
       setEvaluations(cmp.evaluations);
       setRecommendedId(cmp.recommended_variant_id);
       setParetoIds(cmp.pareto_frontier_ids);
@@ -57,6 +94,20 @@ export default function App() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setEvaluatingCustom(false);
+    }
+  }
+
+  async function handleDeleteCustomVariant(id: string) {
+    const currentSpecs = evaluations().map((e) => e.design.variant);
+    const nextSpecs = currentSpecs.filter((s) => s.id !== id);
+    if (!nextSpecs.length) return;
+    const cmp = await compareVariantsApi(nextSpecs);
+    persistCustoms(nextSpecs);
+    setEvaluations(cmp.evaluations);
+    setRecommendedId(cmp.recommended_variant_id);
+    setParetoIds(cmp.pareto_frontier_ids);
+    if (selectedId() === id) {
+      setSelectedId(cmp.recommended_variant_id);
     }
   }
 
@@ -104,7 +155,10 @@ export default function App() {
                 >
                   <For each={evaluations()}>
                     {(item) => (
-                      <option value={item.design.variant.id}>
+                      <option
+                        value={item.design.variant.id}
+                        selected={item.design.variant.id === ev().design.variant.id}
+                      >
                         {item.design.variant.id === recommendedId() ? "★ " : ""}
                         {item.design.variant.id} (€
                         {item.bom.total_price_eur.nominal.toFixed(0)})
@@ -150,6 +204,7 @@ export default function App() {
           <Show when={page() === "evals"}>
             <EvalsPage
               evaluations={evaluations()}
+              presetIds={presetIds()}
               recommendedId={recommendedId()}
               paretoIds={paretoIds()}
               selectedId={selectedId()}
@@ -164,6 +219,7 @@ export default function App() {
                 setPage("bom");
               }}
               onAddCustomVariant={handleAddCustomVariant}
+              onDeleteCustomVariant={handleDeleteCustomVariant}
             />
           </Show>
         </Show>

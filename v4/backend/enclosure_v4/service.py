@@ -11,12 +11,19 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .exports import export_bom_csv, export_cutlist_csv, export_panels_dxf
-from .schema import ComparisonSummary, VariantEvaluation, VariantSpec
-from .scoring import compare_variants, evaluate_variant
+from .exports import (
+    export_assembly_step,
+    export_bom_csv,
+    export_cutlist_csv,
+    export_fabrication_guide_md,
+    export_panels_dxf,
+    export_quotation_pack_zip,
+)
+from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, VariantSpec
+from .scoring import compare_variants, compute_ablation_impacts, evaluate_variant
 from .variants import get_preset_by_id, get_preset_variants
 
-app = FastAPI(title="Workbench Enclosure V4", version="4.0.0")
+app = FastAPI(title="Workbench Enclosure V4", version="4.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,13 +39,19 @@ def _eval_cached(variant_json: str) -> VariantEvaluation:
     return evaluate_variant(spec)
 
 
+@lru_cache(maxsize=32)
+def _ablation_cached(variant_json: str) -> list[AblationImpact]:
+    spec = VariantSpec.model_validate_json(variant_json)
+    return compute_ablation_impacts(spec)
+
+
 class CompareRequest(BaseModel):
     variants: list[VariantSpec]
 
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "4.0.0"}
+    return {"status": "ok", "version": "4.1.0"}
 
 
 @app.get("/api/variants")
@@ -106,6 +119,11 @@ def evaluate_custom(spec: VariantSpec) -> VariantEvaluation:
     return _eval_cached(spec.model_dump_json())
 
 
+@app.post("/api/evals/ablations", response_model=list[AblationImpact])
+def variant_ablations(spec: VariantSpec) -> list[AblationImpact]:
+    return _ablation_cached(spec.model_dump_json())
+
+
 @app.get("/api/evals/presets", response_model=ComparisonSummary)
 def compare_presets() -> ComparisonSummary:
     return compare_variants(get_preset_variants())
@@ -139,6 +157,24 @@ def export_artifact(fmt: str, spec: VariantSpec) -> Response:
             content=export_panels_dxf(ev),
             media_type="application/dxf",
             headers={"Content-Disposition": f'attachment; filename="{slug}-panels.dxf"'},
+        )
+    if fmt == "assembly.step":
+        return Response(
+            content=export_assembly_step(ev),
+            media_type="application/step",
+            headers={"Content-Disposition": f'attachment; filename="{slug}-assembly.step"'},
+        )
+    if fmt == "guide.md":
+        return Response(
+            content=export_fabrication_guide_md(ev),
+            media_type="text/markdown",
+            headers={"Content-Disposition": f'attachment; filename="{slug}-fabrication-guide.md"'},
+        )
+    if fmt == "pack.zip":
+        return Response(
+            content=export_quotation_pack_zip(ev),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{slug}-quotation-pack.zip"'},
         )
     if fmt == "report.json":
         return Response(

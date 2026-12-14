@@ -1,7 +1,13 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { LoadCaseResult, PhysicsFrame, VariantEvaluation } from "../types";
+import type {
+  LoadCaseResult,
+  ModalMode,
+  PhysicsFrame,
+  VariantEvaluation,
+  VisualPart,
+} from "../types";
 
 export interface Viewport3DProps {
   evaluation: VariantEvaluation;
@@ -9,13 +15,20 @@ export interface Viewport3DProps {
   doorSecondaryAnglesDeg: Record<string, number>;
   showRoof: boolean;
   showWalls: boolean;
+  showHardware: boolean;
   showMachine: boolean;
   showFeaOverlay: boolean;
   activeLoadCase?: LoadCaseResult;
   feaScale: number;
+  activeModalMode?: ModalMode | null;
+  modalPhase: number;
+  explodeFactor: number;
+  stabilityTiltDeg: number;
   hoseFrame?: PhysicsFrame;
   showHose: boolean;
   cameraPreset?: { id: string; seq: number };
+  selectedPartId?: string | null;
+  onSelectPart?: (part: VisualPart | null) => void;
 }
 
 /** Convert engineering mm (X right, Y rear, Z up) to Three.js metres (X right, Y up, Z front). */
@@ -26,7 +39,6 @@ function toThree(xyz: [number, number, number]): THREE.Vector3 {
 function utilToColor(u: number): number {
   const clamped = Math.max(0, Math.min(1, u * 2.5));
   if (clamped < 0.5) {
-    // green -> yellow
     const t = clamped * 2;
     const r = Math.round(34 + t * (234 - 34));
     const g = Math.round(197 + t * (179 - 197));
@@ -40,6 +52,58 @@ function utilToColor(u: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+/** Hermite cubic interpolation in engineering mm using nodal displacements & small rotations. */
+function hermiteBeamPoints(
+  pi: [number, number, number],
+  pj: [number, number, number],
+  di: [number, number, number],
+  dj: [number, number, number],
+  ri: [number, number, number],
+  rj: [number, number, number],
+  scale: number,
+  steps = 8
+): THREE.Vector3[] {
+  const dx = pj[0] - pi[0];
+  const dy = pj[1] - pi[1];
+  const dz = pj[2] - pi[2];
+  const L = Math.hypot(dx, dy, dz) || 1;
+  const ex = [dx / L, dy / L, dz / L];
+
+  // Cross product r x ex gives transverse slope du/ds (scaled by `scale`)
+  const slope = (r: [number, number, number]): [number, number, number] => [
+    (r[1] * ex[2] - r[2] * ex[1]) * scale,
+    (r[2] * ex[0] - r[0] * ex[2]) * scale,
+    (r[0] * ex[1] - r[1] * ex[0]) * scale,
+  ];
+  const si = slope(ri);
+  const sj = slope(rj);
+
+  const pts: THREE.Vector3[] = [];
+  for (let k = 0; k <= steps; k++) {
+    const s = k / steps;
+    const h00 = 2 * s ** 3 - 3 * s ** 2 + 1;
+    const h10 = s ** 3 - 2 * s ** 2 + s;
+    const h01 = -2 * s ** 3 + 3 * s ** 2;
+    const h11 = s ** 3 - s ** 2;
+
+    const x =
+      pi[0] + dx * s + h00 * di[0] * scale + h10 * L * si[0] + h01 * dj[0] * scale + h11 * L * sj[0];
+    const y =
+      pi[1] + dy * s + h00 * di[1] * scale + h10 * L * si[1] + h01 * dj[1] * scale + h11 * L * sj[1];
+    const z =
+      pi[2] + dz * s + h00 * di[2] * scale + h10 * L * si[2] + h01 * dj[2] * scale + h11 * L * sj[2];
+    pts.push(toThree([x, y, z]));
+  }
+  return pts;
+}
+
+interface MeshEntry {
+  mesh: THREE.Mesh;
+  part: VisualPart;
+  baseLocalPos: THREE.Vector3;
+  baseColor: THREE.Color;
+}
+
 export default function Viewport3D(props: Viewport3DProps) {
   let hostRef!: HTMLDivElement;
   let renderer: THREE.WebGLRenderer | undefined;
@@ -48,11 +112,14 @@ export default function Viewport3D(props: Viewport3DProps) {
   let controls: OrbitControls;
   let rafId = 0;
 
+  let rootEnclosure: THREE.Group;
   let modelGroup: THREE.Group;
   let feaGroup: THREE.Group;
   let hoseGroup: THREE.Group;
   const doorPivots = new Map<string, { primary: THREE.Group; secondary?: THREE.Group }>();
   const categoryGroups = new Map<string, THREE.Object3D[]>();
+  const pickableMeshes: THREE.Mesh[] = [];
+  const meshEntries: MeshEntry[] = [];
 
   function clearGroup(group: THREE.Group) {
     while (group.children.length > 0) {
@@ -71,6 +138,8 @@ export default function Viewport3D(props: Viewport3DProps) {
     clearGroup(modelGroup);
     doorPivots.clear();
     categoryGroups.clear();
+    pickableMeshes.length = 0;
+    meshEntries.length = 0;
 
     const design = ev.design;
     const dims = design.variant.dimensions;
@@ -78,7 +147,6 @@ export default function Viewport3D(props: Viewport3DProps) {
     const cy = dims.height_mm / 2000;
     const cz = -dims.depth_mm / 2000;
 
-    // Create pivot groups for each door
     const doorById = new Map(design.doors.map((d) => [d.id, d]));
     for (const d of design.doors) {
       const pPos = toThree(d.hinge_pivot_mm);
@@ -89,7 +157,6 @@ export default function Viewport3D(props: Viewport3DProps) {
       let secondary: THREE.Group | undefined;
       if (d.mechanism === "bifold-track") {
         secondary = new THREE.Group();
-        // Secondary leaf pivots at the outer edge of primary leaf
         if (d.side === "left-rear") {
           secondary.position.set(0, 0, d.leaf_width_mm / 1000);
         } else {
@@ -102,27 +169,28 @@ export default function Viewport3D(props: Viewport3DProps) {
 
     for (const vp of design.visual_parts) {
       const sx = vp.size_mm[0] / 1000;
-      const sy = vp.size_mm[2] / 1000; // engineering Z -> Three Y
-      const sz = vp.size_mm[1] / 1000; // engineering Y -> Three Z
+      const sy = vp.size_mm[2] / 1000;
+      const sz = vp.size_mm[1] / 1000;
 
       const geom =
         vp.shape === "cylinder"
           ? new THREE.CylinderGeometry(sx / 2, sx / 2, sy, 20)
           : new THREE.BoxGeometry(sx, sy, sz);
 
+      const baseColor = new THREE.Color(vp.color);
       const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(vp.color),
-        roughness: vp.category === "extrusion" ? 0.38 : vp.category === "glazing" ? 0.15 : 0.72,
-        metalness: vp.category === "extrusion" ? 0.55 : 0.08,
+        color: baseColor.clone(),
+        roughness: vp.category === "extrusion" ? 0.36 : vp.category === "glazing" ? 0.14 : 0.68,
+        metalness: vp.category === "extrusion" ? 0.56 : vp.category === "hardware" ? 0.45 : 0.08,
         transparent: vp.opacity < 0.99,
         opacity: vp.opacity,
         depthWrite: vp.opacity >= 0.85,
       });
 
       const mesh = new THREE.Mesh(geom, mat);
+      mesh.userData.part = vp;
       const worldPos = toThree(vp.center_mm);
 
-      // Attach to door pivot if moving
       const matchDoor = vp.motion_group.match(/^(front-left|front-right|left-rear|back-right)-(a|b)$/);
       if (matchDoor) {
         const doorId = matchDoor[1];
@@ -148,35 +216,44 @@ export default function Viewport3D(props: Viewport3DProps) {
         modelGroup.add(mesh);
       }
 
-      // Subtle wireframe edge on extrusions & panels for crisp CAD legibility
-      if (vp.category === "extrusion" || vp.category === "glazing") {
+      if (vp.category === "extrusion" || vp.category === "glazing" || vp.category === "hardware") {
         const edges = new THREE.EdgesGeometry(geom);
         const line = new THREE.LineSegments(
           edges,
           new THREE.LineBasicMaterial({
             color: vp.category === "glazing" ? 0x38bdf8 : 0x1e293b,
             transparent: true,
-            opacity: vp.category === "glazing" ? 0.35 : 0.45,
+            opacity: vp.category === "glazing" ? 0.35 : 0.42,
           })
         );
         mesh.add(line);
       }
 
-      // Register visibility groups
+      if (vp.category !== "reference") {
+        pickableMeshes.push(mesh);
+      }
+      meshEntries.push({
+        mesh,
+        part: vp,
+        baseLocalPos: mesh.position.clone(),
+        baseColor,
+      });
+
       const key =
         vp.motion_group === "roof-panels"
           ? "roof"
-          : vp.assembly === "walls"
+          : vp.assembly === "walls" && vp.category === "panel"
             ? "walls"
-            : vp.category === "reference"
-              ? "machine"
-              : "core";
+            : vp.category === "hardware" || vp.category === "printed" || vp.category === "airflow" || vp.category === "electrical"
+              ? "hardware"
+              : vp.category === "reference"
+                ? "machine"
+                : "core";
       const arr = categoryGroups.get(key) ?? [];
       arr.push(mesh);
       categoryGroups.set(key, arr);
     }
 
-    // Center orbit target on enclosure center
     controls.target.set(cx, cy, cz);
     controls.update();
   }
@@ -184,7 +261,27 @@ export default function Viewport3D(props: Viewport3DProps) {
   function updateVisibility() {
     for (const obj of categoryGroups.get("roof") ?? []) obj.visible = props.showRoof;
     for (const obj of categoryGroups.get("walls") ?? []) obj.visible = props.showWalls;
+    for (const obj of categoryGroups.get("hardware") ?? []) obj.visible = props.showHardware;
     for (const obj of categoryGroups.get("machine") ?? []) obj.visible = props.showMachine;
+  }
+
+  function updateExplodeAndSelection() {
+    const f = props.explodeFactor;
+    const selId = props.selectedPartId;
+    for (const entry of meshEntries) {
+      const [ex, ey, ez] = entry.part.explode_dir;
+      const off = toThree([ex * f, ey * f, ez * f]);
+      entry.mesh.position.copy(entry.baseLocalPos).add(off);
+
+      const mat = entry.mesh.material as THREE.MeshStandardMaterial;
+      if (selId && entry.part.id === selId) {
+        mat.emissive = new THREE.Color(0x38bdf8);
+        mat.emissiveIntensity = 0.55;
+      } else {
+        mat.emissive = new THREE.Color(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
   }
 
   function updateDoors() {
@@ -197,7 +294,6 @@ export default function Viewport3D(props: Viewport3DProps) {
       const pBase = toThree(d.hinge_pivot_mm);
 
       if (d.mechanism === "lift-off") {
-        // Slide lift-off panel outward up to 350 mm when slider opens
         const frac = Math.min(1, deg / 100);
         const offset = frac * 0.35;
         if (d.side === "left-rear") {
@@ -208,7 +304,6 @@ export default function Viewport3D(props: Viewport3DProps) {
         piv.primary.rotation.y = 0;
       } else if (d.mechanism === "bifold-track") {
         piv.primary.position.copy(pBase);
-        // Primary swings outward; secondary counter-rotates so tip tracks along wall
         piv.primary.rotation.y = d.swing_sign * rad;
         if (piv.secondary) {
           const secDeg = props.doorSecondaryAnglesDeg[d.id] ?? -1.9 * deg;
@@ -223,12 +318,42 @@ export default function Viewport3D(props: Viewport3DProps) {
 
   function updateFeaOverlay() {
     clearGroup(feaGroup);
-    if (!props.showFeaOverlay || !props.activeLoadCase) return;
-
     const design = props.evaluation.design;
+    const nodeMap = new Map(design.nodes.map((n) => [n.id, n]));
+
+    // Modal vibration shape takes priority when active
+    if (props.activeModalMode) {
+      const mode = props.activeModalMode;
+      const ampMm = 65.0 * Math.sin(props.modalPhase);
+      for (const bm of design.beams) {
+        const ni = nodeMap.get(bm.node_i);
+        const nj = nodeMap.get(bm.node_j);
+        if (!ni || !nj) continue;
+        const mi = mode.node_mode_shape[bm.node_i] ?? [0, 0, 0];
+        const mj = mode.node_mode_shape[bm.node_j] ?? [0, 0, 0];
+        const pi = toThree([
+          ni.xyz_mm[0] + mi[0] * ampMm,
+          ni.xyz_mm[1] + mi[1] * ampMm,
+          ni.xyz_mm[2] + mi[2] * ampMm,
+        ]);
+        const pj = toThree([
+          nj.xyz_mm[0] + mj[0] * ampMm,
+          nj.xyz_mm[1] + mj[1] * ampMm,
+          nj.xyz_mm[2] + mj[2] * ampMm,
+        ]);
+        const curve = new THREE.LineCurve3(pi, pj);
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 2, 0.015, 8, false),
+          new THREE.MeshBasicMaterial({ color: 0xa855f7 })
+        );
+        feaGroup.add(tube);
+      }
+      return;
+    }
+
+    if (!props.showFeaOverlay || !props.activeLoadCase) return;
     const lc = props.activeLoadCase;
     const scale = props.feaScale;
-    const nodeMap = new Map(design.nodes.map((n) => [n.id, n]));
 
     for (const bm of design.beams) {
       const ni = nodeMap.get(bm.node_i);
@@ -237,29 +362,20 @@ export default function Viewport3D(props: Viewport3DProps) {
 
       const di = lc.node_displacements_mm[bm.node_i] ?? [0, 0, 0];
       const dj = lc.node_displacements_mm[bm.node_j] ?? [0, 0, 0];
+      const ri = lc.node_rotations_rad?.[bm.node_i] ?? [0, 0, 0];
+      const rj = lc.node_rotations_rad?.[bm.node_j] ?? [0, 0, 0];
 
-      const pi = toThree([
-        ni.xyz_mm[0] + di[0] * scale,
-        ni.xyz_mm[1] + di[1] * scale,
-        ni.xyz_mm[2] + di[2] * scale,
-      ]);
-      const pj = toThree([
-        nj.xyz_mm[0] + dj[0] * scale,
-        nj.xyz_mm[1] + dj[1] * scale,
-        nj.xyz_mm[2] + dj[2] * scale,
-      ]);
-
+      const pts = hermiteBeamPoints(ni.xyz_mm, nj.xyz_mm, di, dj, ri, rj, scale, 8);
+      const curve = new THREE.CatmullRomCurve3(pts);
       const util = lc.beam_utilizations[bm.id] ?? 0;
       const color = utilToColor(util);
-      const curve = new THREE.LineCurve3(pi, pj);
       const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 2, 0.014, 8, false),
+        new THREE.TubeGeometry(curve, 12, 0.014, 8, false),
         new THREE.MeshBasicMaterial({ color })
       );
       feaGroup.add(tube);
     }
 
-    // Highlight displaced nodes as glowing spheres
     for (const n of design.nodes) {
       const d = lc.node_displacements_mm[n.id] ?? [0, 0, 0];
       const mag = Math.hypot(d[0], d[1], d[2]);
@@ -297,7 +413,6 @@ export default function Viewport3D(props: Viewport3DProps) {
     );
     hoseGroup.add(tube);
 
-    // Sweepy CNC router carriage marker
     const [gx, gy] = frame.gantry_xy_mm;
     const obsZ = props.evaluation.design.hose.obstacle_top_z_mm;
     const bootMesh = new THREE.Mesh(
@@ -315,13 +430,15 @@ export default function Viewport3D(props: Viewport3DProps) {
     const cz = -dims.depth_mm / 2000;
     controls.target.set(cx, cy, cz);
     if (presetId === "front") {
-      camera.position.set(cx, cy + 0.1, 2.65);
+      camera.position.set(cx, cy + 0.1, 2.75);
     } else if (presetId === "left") {
-      camera.position.set(-2.5, cy + 0.25, cz);
+      camera.position.set(-2.55, cy + 0.25, cz);
+    } else if (presetId === "back") {
+      camera.position.set(cx, cy + 0.2, cz - 2.65);
     } else if (presetId === "top") {
       camera.position.set(cx, 3.8, cz + 0.01);
     } else {
-      camera.position.set(cx - 2.0, cy + 1.45, 2.25);
+      camera.position.set(cx - 2.1, cy + 1.5, 2.35);
     }
     controls.update();
   }
@@ -344,7 +461,6 @@ export default function Viewport3D(props: Viewport3DProps) {
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
 
-    // Studio lights
     scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
     const key = new THREE.DirectionalLight(0xffffff, 1.05);
     key.position.set(3.5, 5.5, 4.0);
@@ -353,18 +469,48 @@ export default function Viewport3D(props: Viewport3DProps) {
     fill.position.set(-3.5, 2.5, -3.0);
     scene.add(fill);
 
-    // Workshop tabletop grid at Z = 0
-    const grid = new THREE.GridHelper(4.4, 22, 0x334155, 0x1e293b);
+    const grid = new THREE.GridHelper(4.6, 23, 0x334155, 0x1e293b);
     grid.position.set(0.84, -0.02, -0.82);
     scene.add(grid);
 
+    rootEnclosure = new THREE.Group();
     modelGroup = new THREE.Group();
     feaGroup = new THREE.Group();
     hoseGroup = new THREE.Group();
-    scene.add(modelGroup, feaGroup, hoseGroup);
+    rootEnclosure.add(modelGroup, feaGroup, hoseGroup);
+    scene.add(rootEnclosure);
+
+    // Click picking (distinguish click vs orbit drag)
+    const raycaster = new THREE.Raycaster();
+    const pointerDown = { x: 0, y: 0 };
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDown.x = e.clientX;
+      pointerDown.y = e.clientY;
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 5) return;
+      if (!renderer || !props.onSelectPart) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      const visiblePickable = pickableMeshes.filter((m) => m.visible);
+      const hits = raycaster.intersectObjects(visiblePickable, false);
+      if (hits.length > 0) {
+        const part = hits[0].object.userData.part as VisualPart | undefined;
+        props.onSelectPart(part ?? null);
+      } else {
+        props.onSelectPart(null);
+      }
+    };
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    renderer.domElement.addEventListener("pointerup", onPointerUp);
 
     buildGeometry(props.evaluation);
     updateVisibility();
+    updateExplodeAndSelection();
     updateDoors();
     updateFeaOverlay();
     updateHoseOverlay();
@@ -390,6 +536,8 @@ export default function Viewport3D(props: Viewport3DProps) {
     onCleanup(() => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      renderer?.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer?.domElement.removeEventListener("pointerup", onPointerUp);
       controls.dispose();
       renderer?.dispose();
       renderer?.domElement.remove();
@@ -401,6 +549,7 @@ export default function Viewport3D(props: Viewport3DProps) {
     if (modelGroup) {
       buildGeometry(ev);
       updateVisibility();
+      updateExplodeAndSelection();
       updateDoors();
       updateFeaOverlay();
       updateHoseOverlay();
@@ -410,8 +559,15 @@ export default function Viewport3D(props: Viewport3DProps) {
   createEffect(() => {
     void props.showRoof;
     void props.showWalls;
+    void props.showHardware;
     void props.showMachine;
     if (modelGroup) updateVisibility();
+  });
+
+  createEffect(() => {
+    void props.explodeFactor;
+    void props.selectedPartId;
+    if (modelGroup) updateExplodeAndSelection();
   });
 
   createEffect(() => {
@@ -421,9 +577,18 @@ export default function Viewport3D(props: Viewport3DProps) {
   });
 
   createEffect(() => {
+    if (rootEnclosure) {
+      // Visual tilt amplification (5x) so sub-degree E-stop impulse response is visible
+      rootEnclosure.rotation.x = THREE.MathUtils.degToRad(props.stabilityTiltDeg * 5.0);
+    }
+  });
+
+  createEffect(() => {
     void props.showFeaOverlay;
     void props.activeLoadCase;
     void props.feaScale;
+    void props.activeModalMode;
+    void props.modalPhase;
     if (feaGroup) updateFeaOverlay();
   });
 

@@ -118,6 +118,9 @@ export interface VisualPart {
   opacity: number;
   motion_group: string;
   catalog_id?: string | null;
+  mass_kg: number;
+  provenance: Provenance;
+  explode_dir: [number, number, number];
 }
 
 export interface HoseRouteSpec {
@@ -133,6 +136,22 @@ export interface HoseRouteSpec {
   estimated_total_length_mm: number;
 }
 
+export interface GeometryClearanceReport {
+  workpiece_loading_ok: boolean;
+  front_aperture_width_mm: number;
+  front_aperture_height_mm: number;
+  loading_margin_width_mm: number;
+  loading_margin_height_mm: number;
+  swept_door_collision_free: boolean;
+  air_inlet_width_mm: number;
+  air_inlet_height_mm: number;
+  air_inlet_min_passage_mm2: number;
+  hose_cross_section_mm2: number;
+  inlet_to_hose_ratio: number;
+  right_wall_no_service_items: boolean;
+  notes: string[];
+}
+
 export interface DesignGraph {
   schema_version: string;
   revision: string;
@@ -143,8 +162,18 @@ export interface DesignGraph {
   doors: DoorMechanism[];
   visual_parts: VisualPart[];
   hose: HoseRouteSpec;
+  clearance: GeometryClearanceReport;
   total_mass_kg: number;
   center_of_mass_mm: [number, number, number];
+}
+
+export interface JointLoadResult {
+  joint_id: string;
+  catalog_id: string;
+  node_id: string;
+  moment_nm: number;
+  shear_n: number;
+  utilization: number;
 }
 
 export interface LoadCaseResult {
@@ -161,7 +190,16 @@ export interface LoadCaseResult {
   max_joint_utilization: number;
   worst_joint_id: string;
   node_displacements_mm: Record<string, [number, number, number]>;
+  node_rotations_rad: Record<string, [number, number, number]>;
   beam_utilizations: Record<string, number>;
+  top_joint_loads: JointLoadResult[];
+}
+
+export interface ModalMode {
+  mode_index: number;
+  freq_hz: number;
+  dominant_axis: "X" | "Y" | "Z" | "torsion";
+  node_mode_shape: Record<string, [number, number, number]>;
 }
 
 export interface DoorSagResult {
@@ -182,8 +220,22 @@ export interface PanelFlexResult {
   thickness_mm: number;
   gravity_sag_mm: number;
   live_load_sag_mm: number;
+  vacuum_400pa_sag_mm: number;
   max_stress_mpa: number;
   utilization: number;
+}
+
+export interface UncertaintySensitivityItem {
+  assumption: string;
+  metric: string;
+  unit: string;
+  low_label: string;
+  high_label: string;
+  low_value: number;
+  nominal_value: number;
+  high_value: number;
+  limit: number;
+  changes_pass_fail: boolean;
 }
 
 export interface FeaReport {
@@ -192,12 +244,16 @@ export interface FeaReport {
   load_cases: LoadCaseResult[];
   door_sag: DoorSagResult[];
   panel_flex: PanelFlexResult[];
+  modal_modes: ModalMode[];
+  sensitivity: UncertaintySensitivityItem[];
   first_modal_freq_hz: number;
   second_modal_freq_hz: number;
   conservative_max_racking_mm: number;
   nominal_max_racking_mm: number;
   conservative_front_sag_mm: number;
   nominal_front_sag_mm: number;
+  vacuum_400pa_max_panel_sag_mm: number;
+  min_column_buckling_sf: number;
   worst_door_sag_mm: number;
   worst_hinge_utilization: number;
   worst_joint_utilization: number;
@@ -223,9 +279,12 @@ export interface DoorDynamicTest {
   achieved_angle_deg: number;
   peak_pull_force_n: number;
   steady_pull_force_n: number;
+  misaligned_2mm_peak_force_n: number;
   jammed: boolean;
   jam_risk_score: number;
   hinge_peak_reaction_n: number;
+  angle_trace_deg: number[];
+  force_trace_n: number[];
   note: string;
 }
 
@@ -244,6 +303,9 @@ export interface StabilityTest {
   all_doors_open_com_margin_mm: number;
   tip_over_push_force_n: number;
   max_tilt_under_150n_deg: number;
+  cnc_estop_impulse_n: number;
+  cnc_estop_tilt_deg: number;
+  stability_frames: PhysicsFrame[];
   stable: boolean;
 }
 
@@ -292,12 +354,23 @@ export interface BomLineItem {
   notes: string;
 }
 
+export interface AssemblyStep {
+  step_number: number;
+  title: string;
+  estimated_minutes: number;
+  people_required: number;
+  tools: string[];
+  details: string;
+}
+
 export interface BomReport {
   lines: BomLineItem[];
   total_price_eur: RangeValue;
   cost_by_category_eur: Record<string, number>;
+  cost_by_supplier_eur: Record<string, number>;
   total_mass_kg: number;
   verified_cost_share_pct: number;
+  assembly_steps: AssemblyStep[];
 }
 
 export interface MountabilityReport {
@@ -335,6 +408,18 @@ export interface VariantEvaluation {
   mountability: MountabilityReport;
   invariants: InvariantResult[];
   scorecard: ScoreCard;
+}
+
+export interface AblationImpact {
+  change_label: string;
+  field: string;
+  new_value: string;
+  delta_solidity: number;
+  delta_mountability: number;
+  delta_price_eur: number;
+  delta_racking_mm: number;
+  delta_hard_passed: number;
+  all_hard_passed_after: boolean;
 }
 
 export interface ComparisonSummary {

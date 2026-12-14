@@ -1,4 +1,4 @@
-"""Invariant checker, BOM cost estimator, mountability scorer, and A/B comparator."""
+"""Invariant checker, BOM cost estimator, mountability scorer, ablations & A/B comparator."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from .compiler import compile_variant
 from .fea import run_fea
 from .mujoco_sim import run_mujoco_suite
 from .schema import (
+    AblationImpact,
+    AssemblyStep,
     BomLineItem,
     BomReport,
     ComparisonSummary,
@@ -36,6 +38,112 @@ def _mul_range(r: RangeValue, factor: float, add_fixed: float = 0.0) -> RangeVal
     )
 
 
+def _generate_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
+    v = design.variant
+    steps: list[AssemblyStep] = [
+        AssemblyStep(
+            step_number=1,
+            title="Verify flat tabletop & dry-fit base perimeter frame",
+            estimated_minutes=35,
+            people_required=1,
+            tools=["5 mm hex key", "Tape measure", "Carpenter square"],
+            details=(
+                f"Lay out the {v.frame_profile} bottom rails on the continuous supporting table, "
+                f"confirm diagonals match within ±1.5 mm, and install {v.joinery} hardware with "
+                "EPDM base gasket beneath."
+            ),
+        ),
+        AssemblyStep(
+            step_number=2,
+            title="Erect vertical corner & midposts + top headers",
+            estimated_minutes=50,
+            people_required=2,
+            tools=["5 mm hex key", "Torque wrench / Allen T-handle", "Spirit level"],
+            details=(
+                f"Bolt all 7 vertical posts and the top perimeter rails ({v.dimensions.height_mm:.0f} mm "
+                "clear height). Confirm upright orientation on 30×60 front header before final torque."
+            ),
+        ),
+        AssemblyStep(
+            step_number=3,
+            title="Bolt fixed walls (shear diaphragm) & passive right air inlet",
+            estimated_minutes=45,
+            people_required=1,
+            tools=["5 mm hex key", "Cordless drill/driver"],
+            details=(
+                f"Install the 4 fixed {v.wall_material} panels (right wall with baffled 240×80 mm "
+                "passive makeup-air inlet, front-left bay, rear-left controller bay). "
+                + (
+                    "Torque perimeter M6 screws firmly into slot nuts to engage structural shear diaphragm."
+                    if v.include_shear_walls
+                    else "Seat against 2 mm EPDM perimeter gasket (non-structural)."
+                )
+            ),
+        ),
+        AssemblyStep(
+            step_number=4,
+            title="Mount rear Shapeoko controller, E-STOP cradle & cable entry",
+            estimated_minutes=30,
+            people_required=1,
+            tools=["Drill + 6 mm wood bit", "5 mm hex key"],
+            details=(
+                "Transfer exact Shapeoko 5 Pro controller mounting holes to rear-left panel with "
+                "interior 12 mm plywood backing pads, mount printed STOP cradle within left-side reach, "
+                "and fit split cable cover."
+            ),
+        ),
+        AssemblyStep(
+            step_number=5,
+            title=f"Install front doors ({v.front_doors}) and side/rear access ({v.side_access})",
+            estimated_minutes=180 if v.side_access == "bifold-printed-track" else 55,
+            people_required=2 if v.front_doors == "glass-4mm-inset" else 1,
+            tools=(
+                ["5 mm hex key", "3.3 mm drill + M4 tap", "Metal saw/file", "Feeler gauge"]
+                if v.side_access == "bifold-printed-track"
+                else ["5 mm hex key", "2 mm spacer shims"]
+            ),
+            details=(
+                "Assemble 3030 door frames with CJP3030L plates and FSP08 glazing strips, hang on "
+                f"{v.hinge_class} hinges, and check open tip sag and smooth latch engagement."
+                + (
+                    " Fit 8 mm steel track adapters, 5 PETG track modules, steel keepers, and rollers per bifold."
+                    if v.side_access == "bifold-printed-track"
+                    else (
+                        " Fit 4 quarter-turn latches per lift-off side/rear panel (no swing clearance needed)."
+                        if v.side_access == "lift-off-panels"
+                        else " Hang simple outward-swing polycarbonate access doors on left-rear and back-right."
+                    )
+                )
+            ),
+        ),
+        AssemblyStep(
+            step_number=6,
+            title=f"Install roof crossbars, hose support ({v.hose_system}), and roof panels ({v.roof_style})",
+            estimated_minutes=95 if v.roof_style == "six-panel-bolted" else 40,
+            people_required=1,
+            tools=["5 mm hex key", "Jigsaw / hole saw (hose bulkhead)"],
+            details=(
+                f"Install overhead crossbars and {v.hose_system} support hardware under roof level "
+                f"({design.hose.available_headroom_mm:.0f} mm clear above assumed machine box), cut hose "
+                f"bulkhead opening, then secure roof panels ({v.roof_style})."
+            ),
+        ),
+        AssemblyStep(
+            step_number=7,
+            title="Physical commissioning & dry-run CNC travel check",
+            estimated_minutes=30,
+            people_required=1,
+            tools=["Tape measure", "Spring scale (optional)"],
+            details=(
+                "Jog Shapeoko 5 Pro slowly across full 4×4 XY perimeter and Z-home with Nilfisk "
+                "vacuum ON and OFF. Verify zero hose kink/snag, smooth door cycling, and inward airflow "
+                "at the right-wall passive inlet."
+            ),
+        ),
+    ]
+    return steps
+
+
 def build_bom(design: DesignGraph) -> BomReport:
     """Aggregate complete Bill of Materials with [min, nominal, max] EUR pricing."""
     lines: list[BomLineItem] = []
@@ -45,16 +153,25 @@ def build_bom(design: DesignGraph) -> BomReport:
     ext_cuts: dict[str, list[float]] = defaultdict(list)
     for bm in design.beams:
         ext_cuts[bm.catalog_id].append(round(bm.length_mm, 1))
-    # Door frame extrusions (4 bars per hinged door leaf)
     for d in design.doors:
         if d.mechanism == "lift-off":
             continue
         ext_cuts["AST03003004"].extend(
-            [round(d.leaf_width_mm, 1), round(d.leaf_width_mm, 1), round(d.leaf_height_mm, 1), round(d.leaf_height_mm, 1)]
+            [
+                round(d.leaf_width_mm, 1),
+                round(d.leaf_width_mm, 1),
+                round(d.leaf_height_mm, 1),
+                round(d.leaf_height_mm, 1),
+            ]
         )
         if d.secondary_width_mm > 0:
             ext_cuts["AST03003004"].extend(
-                [round(d.secondary_width_mm, 1), round(d.secondary_width_mm, 1), round(d.leaf_height_mm, 1), round(d.leaf_height_mm, 1)]
+                [
+                    round(d.secondary_width_mm, 1),
+                    round(d.secondary_width_mm, 1),
+                    round(d.leaf_height_mm, 1),
+                    round(d.leaf_height_mm, 1),
+                ]
             )
 
     for cat_id, cuts in sorted(ext_cuts.items()):
@@ -86,7 +203,6 @@ def build_bom(design: DesignGraph) -> BomReport:
     for pnl in design.panels:
         dims = sorted(pnl.size_mm)
         panel_areas[pnl.catalog_id].append((dims[1], dims[2]))
-    # Bifold polycarbonate leaves (stored as visual_parts)
     for d in design.doors:
         if d.mechanism == "bifold-track":
             panel_areas["PC-4MM"].append((d.leaf_width_mm - 50.0, d.leaf_height_mm - 50.0))
@@ -95,7 +211,6 @@ def build_bom(design: DesignGraph) -> BomReport:
     for cat_id, rects in sorted(panel_areas.items()):
         spec = PANELS[cat_id]
         area_m2 = sum((a * b) / 1e6 for a, b in rects)
-        # Apply 12% sheet nesting waste allowance for wood/PC; 0% for custom glass
         bill_area = area_m2 * (1.0 if spec.material_kind == "glass" else 1.12)
         mass = area_m2 * (spec.thickness_mm / 1000.0) * spec.density_kg_per_m3
         lines.append(
@@ -112,17 +227,18 @@ def build_bom(design: DesignGraph) -> BomReport:
                 unit_price_eur=spec.price_eur_per_m2,
                 total_price_eur=_mul_range(spec.price_eur_per_m2, bill_area),
                 provenance=spec.provenance,
-                notes="Includes 12% sheet cutting waste." if spec.material_kind != "glass" else "Custom tempered glass quote.",
+                notes="Includes 12% sheet cutting waste."
+                if spec.material_kind != "glass"
+                else "Custom tempered glass quote.",
             )
         )
 
-    # 3. Structural Joint Hardware (corner brackets, gussets, blind connectors, rail adapters)
+    # 3. Structural Joint Hardware
     joint_counts: dict[str, int] = defaultdict(int)
     for j in design.joints:
         spec = JOINTS[j.catalog_id]
         qty = max(1, round(j.fastener_count / max(1, spec.fastener_count)))
         joint_counts[j.catalog_id] += qty
-    # Add 4 corner plates per hinged door leaf
     hinged_leaves = sum(
         (2 if d.mechanism == "bifold-track" else 1)
         for d in design.doors
@@ -204,10 +320,9 @@ def build_bom(design: DesignGraph) -> BomReport:
         add_misc("TOGGLE-CLAMP-KIT", 16, "pcs", "4 quick-release clamps × 4 roof panels.")
     elif variant.roof_style == "three-panel-clamped":
         add_misc("TOGGLE-CLAMP-KIT", 12, "pcs", "4 quick-release clamps × 3 roof panels.")
-    else:  # two-panel-hinged
+    else:
         add_misc("TOGGLE-CLAMP-KIT", 4, "pcs", "2 front draw latches × 2 hinged roof lids.")
 
-    # Door latches & lift-off clamps
     n_swing = sum(1 for d in design.doors if d.mechanism == "swing")
     n_bifold = sum(1 for d in design.doors if d.mechanism == "bifold-track")
     n_liftoff = sum(1 for d in design.doors if d.mechanism == "lift-off")
@@ -216,17 +331,22 @@ def build_bom(design: DesignGraph) -> BomReport:
     add_misc("TOGGLE-CLAMP-KIT", n_liftoff * 4, "pcs", "Quarter-turn tool-free latches for lift-off side/rear panels.")
     add_misc("BIFOLD-TRACK-KIT", n_bifold, "door kits")
 
-    # Seals & glazing profiles
     dims = variant.dimensions
     epdm_m = int(math.ceil((4 * (dims.width_mm + dims.depth_mm) + 8 * dims.height_mm) / 1000.0))
     add_misc("EPDM-GASKET-M", epdm_m, "m")
-    glz_m = int(math.ceil(sum(2 * (d.leaf_width_mm + d.secondary_width_mm + d.leaf_height_mm) for d in design.doors if d.mechanism != "lift-off") / 1000.0))
+    glz_m = int(
+        math.ceil(
+            sum(
+                2 * (d.leaf_width_mm + d.secondary_width_mm + d.leaf_height_mm)
+                for d in design.doors
+                if d.mechanism != "lift-off"
+            )
+            / 1000.0
+        )
+    )
     add_misc("FSP08-GLAZING-M", glz_m, "m")
-
-    # Wall panel fastener packs
     add_misc("FASTENER-PACK-FRAME", 4, "packs", "Structural M6 screws/washers/slot-nuts for 4 fixed wall bays.")
 
-    # Hose support kit
     if variant.hose_system == "overhead-boom":
         add_misc("HOSE-BOOM-KIT", 1, "kit")
     elif variant.hose_system == "xy-trolley":
@@ -234,18 +354,18 @@ def build_bom(design: DesignGraph) -> BomReport:
     else:
         add_misc("HOSE-COLLAR-BASIC", 1, "kit")
 
-    # Rear electrical mounting kit
     add_misc("REAR-ELECTRICAL-KIT", 1, "kit")
 
-    # Totals
     t_min = round(sum(item.total_price_eur.min for item in lines), 2)
     t_nom = round(sum(item.total_price_eur.nominal for item in lines), 2)
     t_max = round(sum(item.total_price_eur.max for item in lines), 2)
 
     by_cat: dict[str, float] = defaultdict(float)
+    by_sup: dict[str, float] = defaultdict(float)
     verified_eur = 0.0
     for item in lines:
         by_cat[item.category] += item.total_price_eur.nominal
+        by_sup[item.supplier] += item.total_price_eur.nominal
         if item.provenance in ("verified-spec", "datasheet-estimate"):
             verified_eur += item.total_price_eur.nominal
 
@@ -260,8 +380,10 @@ def build_bom(design: DesignGraph) -> BomReport:
             note="Portugal/EU retail estimate including cut fees and 12% sheet waste; excludes CNC & vacuum.",
         ),
         cost_by_category_eur={k: round(v, 2) for k, v in sorted(by_cat.items())},
+        cost_by_supplier_eur={k: round(v, 2) for k, v in sorted(by_sup.items(), key=lambda kv: -kv[1])},
         total_mass_kg=round(sum(item.mass_kg for item in lines), 2),
         verified_cost_share_pct=round(100.0 * verified_eur / max(1.0, t_nom), 1),
+        assembly_steps=_generate_assembly_steps(design),
     )
 
 
@@ -275,18 +397,20 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         "two-panel-hinged": 4,
     }[variant.roof_style]
     roof_remove_s = {
-        "six-panel-bolted": 420.0,  # unthreading 14 M6 screws + catching loose slot nuts
+        "six-panel-bolted": 420.0,
         "four-panel-clamped": 25.0,
         "three-panel-clamped": 20.0,
         "two-panel-hinged": 10.0,
     }[variant.roof_style]
 
     joint_fasteners = sum(j.fastener_count for j in design.joints)
-    door_fasteners = sum(d.hinge_count * 4 + (58 if d.mechanism == "bifold-track" else 6) for d in design.doors)
+    door_fasteners = sum(
+        d.hinge_count * 4 + (58 if d.mechanism == "bifold-track" else 6) for d in design.doors
+    )
     wall_fasteners = 48 if variant.include_shear_walls else 32
     total_fasteners = joint_fasteners + door_fasteners + roof_fasteners + wall_fasteners
 
-    printed_parts = sum(d.printed_parts_count for d in design.doors) + 3  # rear STOP + cable covers
+    printed_parts = sum(d.printed_parts_count for d in design.doors) + 3
     if variant.hose_system in ("overhead-boom", "xy-trolley"):
         printed_parts += 4
 
@@ -314,7 +438,6 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         + roof_fasteners
     )
 
-    # Assembly hour model (realistic 1-person workshop pace)
     base_h = 3.5 + total_fasteners * 0.018 + printed_parts * 0.15 + onsite_metal_ops * 1.4
     if variant.side_access == "bifold-printed-track":
         base_h += 5.0
@@ -323,13 +446,12 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
     elif variant.hose_system == "overhead-boom":
         base_h += 1.0
 
-    two_person_steps = 1  # lifting enclosure onto table
+    two_person_steps = 1
     if variant.front_doors == "glass-4mm-inset":
         two_person_steps += 2
     if variant.roof_style == "two-panel-hinged":
         two_person_steps += 1
 
-    # Score (0-100): penalize excessive fasteners, onsite metalwork, printed structural parts, slow roof access
     score = 100.0
     score -= min(30.0, max(0.0, (total_fasteners - 140) * 0.12))
     score -= min(22.0, roof_fasteners * 0.24)
@@ -380,19 +502,23 @@ def evaluate_invariants(
 ) -> list[InvariantResult]:
     """Evaluate all explicit engineering invariants against physical simulation outputs."""
     dims = design.variant.dimensions
-    front_h = min(d.leaf_height_mm for d in design.doors if d.side.startswith("front"))
+    clr = design.clearance
+    front_h = clr.front_aperture_height_mm
 
-    # Workshop door swing clearance check for left-rear & back-right doors
     max_left_swing = 0.0
     max_rear_swing = 0.0
     for d in design.doors:
         if d.side == "left-rear":
             max_left_swing = (
-                d.leaf_width_mm if d.mechanism == "swing" else (d.leaf_width_mm if d.mechanism == "bifold-track" else 80.0)
+                d.leaf_width_mm
+                if d.mechanism in ("swing", "bifold-track")
+                else 80.0
             )
         elif d.side == "back-right":
             max_rear_swing = (
-                d.leaf_width_mm if d.mechanism == "swing" else (d.leaf_width_mm if d.mechanism == "bifold-track" else 80.0)
+                d.leaf_width_mm
+                if d.mechanism in ("swing", "bifold-track")
+                else 80.0
             )
     worst_swing_margin = min(
         dims.left_wall_clearance_mm - max_left_swing,
@@ -459,7 +585,7 @@ def evaluate_invariants(
         "STR-05", "structure", "hard",
         "Minimum structural safety factor (beams, joints, panels, hinges)",
         fea.structural_safety_factor, 1.5, "SF", ">=", "datasheet-estimate",
-        f"Governing safety factor is {fea.structural_safety_factor:.2f}×.",
+        f"Governing SF is {fea.structural_safety_factor:.2f}× (column Euler buckling SF {fea.min_column_buckling_sf:.1f}×).",
     )
     check(
         "STR-06", "structure", "advisory",
@@ -468,10 +594,18 @@ def evaluate_invariants(
         f"Lowest structural mode at {fea.first_modal_freq_hz:.1f} Hz (2nd mode {fea.second_modal_freq_hz:.1f} Hz).",
     )
     check(
+        "STR-07", "structure", "advisory",
+        "Roof/door panel deflection under -400 Pa vacuum suction",
+        fea.vacuum_400pa_max_panel_sag_mm, 8.0, "mm", "<=", "datasheet-estimate",
+        f"Max panel flex under -400 Pa clogged-inlet suction is {fea.vacuum_400pa_max_panel_sag_mm:.2f} mm.",
+    )
+    check(
         "DYN-01", "dynamics", "hard",
         "Zero jammed doors in MuJoCo friction/misalignment test",
         float(sum(1 for dt in mujoco.door_tests if dt.jammed)), 0.0, "jammed", "<=", "assumed",
-        "All doors reach >=90% target opening smoothly." if not mujoco.any_door_jammed else "At least one door jammed under FEA-coupled track/hinge binding.",
+        "All doors reach >=90% target opening smoothly."
+        if not mujoco.any_door_jammed
+        else "At least one door jammed under FEA-coupled track/hinge binding.",
     )
     check(
         "DYN-02", "dynamics", "advisory",
@@ -483,19 +617,31 @@ def evaluate_invariants(
         "DYN-03", "dynamics", "hard",
         "Tip-over resistance with all doors open (MuJoCo stability)",
         mujoco.stability_test.tip_over_push_force_n, 200.0, "N", ">=", "datasheet-estimate",
-        f"Tip-over requires {mujoco.stability_test.tip_over_push_force_n:.0f} N; tilt at 150 N is {mujoco.stability_test.max_tilt_under_150n_deg:.2f}°.",
+        f"Tip-over requires {mujoco.stability_test.tip_over_push_force_n:.0f} N; 180 N E-stop tilt {mujoco.stability_test.cnc_estop_tilt_deg:.2f}°.",
     )
     check(
         "GEO-01", "geometry", "hard",
         "Front loading height clearance (board & machine access)",
         front_h, 750.0, "mm", ">=", "verified-spec",
-        f"Clear front door opening height is {front_h:.0f} mm.",
+        f"Clear front door opening height is {front_h:.0f} mm (workpiece height margin +{clr.loading_margin_height_mm:.0f} mm).",
     )
     check(
         "GEO-02", "geometry", "hard",
         "Workshop wall clearance for left/rear door swing",
         worst_swing_margin, 50.0, "mm", ">=", "assumed",
         f"Remaining wall margin with left/rear access open: {worst_swing_margin:.0f} mm.",
+    )
+    check(
+        "GEO-03", "geometry", "hard",
+        "Full 4×4 workpiece front loading width margin",
+        clr.loading_margin_width_mm, 80.0, "mm", ">=", "verified-spec",
+        f"Front loading width margin +{clr.loading_margin_width_mm:.0f} mm over {dims.workpiece_width_mm:.0f} mm sheet.",
+    )
+    check(
+        "AIR-01", "airflow", "hard",
+        "Passive right-wall baffled inlet area ratio (>= 2× hose bore)",
+        clr.inlet_to_hose_ratio, 2.0, "×hose", ">=", "datasheet-estimate",
+        f"Baffled inlet passage {clr.air_inlet_min_passage_mm2:.0f} mm² vs {clr.hose_cross_section_mm2:.0f} mm² hose bore ({clr.inlet_to_hose_ratio:.1f}×).",
     )
     check(
         "HOS-01", "hose", "hard",
@@ -506,7 +652,9 @@ def evaluate_invariants(
     check(
         "HOS-02", "hose", "hard",
         "MuJoCo full-travel hose sweep drag force & snag-free check",
-        mujoco.hose_test.peak_carriage_drag_n if not mujoco.hose_test.snagged_or_kinked else max(25.0, mujoco.hose_test.peak_carriage_drag_n),
+        mujoco.hose_test.peak_carriage_drag_n
+        if not mujoco.hose_test.snagged_or_kinked
+        else max(25.0, mujoco.hose_test.peak_carriage_drag_n),
         22.0, "N", "<=", "assumed",
         f"Peak X-carriage drag {mujoco.hose_test.peak_carriage_drag_n:.1f} N; max bend {mujoco.hose_test.max_hose_bend_angle_deg:.0f}°.",
     )
@@ -539,7 +687,6 @@ def compute_scorecard(
     hard_fail = len(hard) - hard_pass
     warns = sum(1 for i in invariants if i.status == "warn")
 
-    # 1. Solidity score (0-100): racking stiffness, beam sag, door sag, safety factor, modal freq, dynamics
     racking_s = max(0.0, min(100.0, 100.0 - fea.conservative_max_racking_mm * 14.0))
     beam_s = max(0.0, min(100.0, 100.0 - fea.conservative_front_sag_mm * 22.0))
     door_s = max(0.0, min(100.0, 100.0 - fea.worst_door_sag_mm * 16.0))
@@ -564,11 +711,9 @@ def compute_scorecard(
         1,
     )
 
-    # 2. Price score (0-100): €650 -> 100, €2200 -> 10
     p_nom = bom.total_price_eur.nominal
     price_s = round(max(5.0, min(100.0, 100.0 - (p_nom - 650.0) * (90.0 / 1550.0))), 1)
 
-    # 3. Overall weighted score (Solidity 45%, Mountability 30%, Price 25%, minus hard-failure penalty)
     overall = 0.45 * solidity + 0.30 * mount.score_0_to_100 + 0.25 * price_s
     if hard_fail > 0:
         overall = max(5.0, overall - hard_fail * 12.0)
@@ -606,11 +751,71 @@ def evaluate_variant(variant: VariantSpec) -> VariantEvaluation:
     )
 
 
+def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
+    """Run single-factor what-if A/B ablations from a chosen baseline variant."""
+    base = evaluate_variant(variant)
+    candidates: list[tuple[str, str, str, VariantSpec]] = []
+
+    def add_mod(label: str, field: str, new_val: str, **updates: object) -> None:
+        mod = variant.model_copy(update=updates)
+        if mod != variant:
+            candidates.append((label, field, new_val, mod))
+
+    add_mod(
+        "Toggle structural shear walls",
+        "include_shear_walls",
+        str(not variant.include_shear_walls),
+        include_shear_walls=not variant.include_shear_walls,
+    )
+    if variant.frame_profile != "4040":
+        add_mod("Upgrade frame to 40×40", "frame_profile", "4040", frame_profile="4040")
+    if variant.frame_profile != "3060-headers":
+        add_mod("Use 3030 + upright 3060 header", "frame_profile", "3060-headers", frame_profile="3060-headers")
+    if variant.joinery != "cbr-plus-gussets":
+        add_mod("Add CJP3030L corner gussets", "joinery", "cbr-plus-gussets", joinery="cbr-plus-gussets")
+    if variant.side_access != "lift-off-panels":
+        add_mod("Switch side/rear to lift-off panels", "side_access", "lift-off-panels", side_access="lift-off-panels")
+    if variant.side_access != "swing-doors":
+        add_mod("Switch side/rear to swing doors", "side_access", "swing-doors", side_access="swing-doors")
+    if variant.front_doors != "polycarb-5mm-inset":
+        add_mod("Switch front glazing to 5 mm polycarbonate", "front_doors", "polycarb-5mm-inset", front_doors="polycarb-5mm-inset")
+    if variant.hinge_class != "metal-heavy-duty":
+        add_mod("Upgrade to metal heavy-duty hinges", "hinge_class", "metal-heavy-duty", hinge_class="metal-heavy-duty")
+    if variant.roof_style != "three-panel-clamped":
+        add_mod("Switch roof to 3-panel clamped", "roof_style", "three-panel-clamped", roof_style="three-panel-clamped")
+    if variant.hose_system != "overhead-boom":
+        add_mod("Switch hose to overhead boom", "hose_system", "overhead-boom", hose_system="overhead-boom")
+    if variant.dimensions.height_mm < 1060.0:
+        dims_tall = variant.dimensions.model_copy(update={"height_mm": 1080.0})
+        add_mod("Raise height to 1080 mm", "height_mm", "1080", dimensions=dims_tall)
+    else:
+        dims_low = variant.dimensions.model_copy(update={"height_mm": 900.0})
+        add_mod("Lower height to 900 mm", "height_mm", "900", dimensions=dims_low)
+
+    impacts: list[AblationImpact] = []
+    for label, field, new_val, mod_spec in candidates:
+        ev = evaluate_variant(mod_spec)
+        impacts.append(
+            AblationImpact(
+                change_label=label,
+                field=field,
+                new_value=new_val,
+                delta_solidity=round(ev.scorecard.solidity_score - base.scorecard.solidity_score, 1),
+                delta_mountability=round(ev.scorecard.mountability_score - base.scorecard.mountability_score, 1),
+                delta_price_eur=round(ev.bom.total_price_eur.nominal - base.bom.total_price_eur.nominal, 0),
+                delta_racking_mm=round(ev.fea.conservative_max_racking_mm - base.fea.conservative_max_racking_mm, 2),
+                delta_hard_passed=ev.scorecard.hard_invariants_passed - base.scorecard.hard_invariants_passed,
+                all_hard_passed_after=ev.scorecard.all_hard_passed,
+            )
+        )
+    impacts.sort(key=lambda x: (-x.delta_hard_passed, -x.delta_solidity, x.delta_price_eur))
+    return impacts
+
+
 def compare_variants(variants: list[VariantSpec]) -> ComparisonSummary:
     """Evaluate a batch of variants and compute Pareto frontier & top recommendation."""
     evals = [evaluate_variant(v) for v in variants]
 
-    # Pareto frontier across (solidity_score, mountability_score, price_score)
     pareto_ids: list[str] = []
     for a in evals:
         sa = a.scorecard
@@ -619,7 +824,6 @@ def compare_variants(variants: list[VariantSpec]) -> ComparisonSummary:
             if a.design.variant.id == b.design.variant.id:
                 continue
             sb = b.scorecard
-            # Only let hard-passing variants dominate hard-passing variants
             if sa.all_hard_passed and not sb.all_hard_passed:
                 continue
             ge_all = (
@@ -638,7 +842,6 @@ def compare_variants(variants: list[VariantSpec]) -> ComparisonSummary:
         if not dominated:
             pareto_ids.append(a.design.variant.id)
 
-    # Prefer highest overall score among hard-passing variants (fallback to highest overall)
     passing = [e for e in evals if e.scorecard.all_hard_passed]
     pool = passing if passing else evals
     best = max(pool, key=lambda e: e.scorecard.overall_score)
