@@ -1,0 +1,1105 @@
+{
+  "$defs": {
+    "BeamMember": {
+      "description": "1D structural beam/extrusion member between two nodes.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "catalog_id": {
+          "title": "Catalog Id",
+          "type": "string"
+        },
+        "node_i": {
+          "title": "Node I",
+          "type": "string"
+        },
+        "node_j": {
+          "title": "Node J",
+          "type": "string"
+        },
+        "section_width_mm": {
+          "title": "Section Width Mm",
+          "type": "number"
+        },
+        "section_height_mm": {
+          "title": "Section Height Mm",
+          "type": "number"
+        },
+        "roll_deg": {
+          "default": 0.0,
+          "title": "Roll Deg",
+          "type": "number"
+        },
+        "length_mm": {
+          "title": "Length Mm",
+          "type": "number"
+        },
+        "assembly": {
+          "title": "Assembly",
+          "type": "string"
+        },
+        "joint_i_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Joint I Id"
+        },
+        "joint_j_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Joint J Id"
+        },
+        "color": {
+          "default": "#9aa6b2",
+          "title": "Color",
+          "type": "string"
+        },
+        "motion_group": {
+          "default": "static",
+          "title": "Motion Group",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "catalog_id",
+        "node_i",
+        "node_j",
+        "section_width_mm",
+        "section_height_mm",
+        "length_mm",
+        "assembly"
+      ],
+      "title": "BeamMember",
+      "type": "object"
+    },
+    "DoorMechanism": {
+      "description": "Kinematic & dynamic door definition.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "front-left",
+            "front-right",
+            "left-rear",
+            "back-right"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "mechanism": {
+          "enum": [
+            "swing",
+            "bifold-track",
+            "lift-off"
+          ],
+          "title": "Mechanism",
+          "type": "string"
+        },
+        "hinge_pivot_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Hinge Pivot Mm",
+          "type": "array"
+        },
+        "hinge_axis": {
+          "default": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Hinge Axis",
+          "type": "array"
+        },
+        "open_angle_deg": {
+          "default": 100.0,
+          "title": "Open Angle Deg",
+          "type": "number"
+        },
+        "swing_sign": {
+          "default": 1,
+          "enum": [
+            -1,
+            1
+          ],
+          "title": "Swing Sign",
+          "type": "integer"
+        },
+        "leaf_width_mm": {
+          "title": "Leaf Width Mm",
+          "type": "number"
+        },
+        "leaf_height_mm": {
+          "title": "Leaf Height Mm",
+          "type": "number"
+        },
+        "secondary_width_mm": {
+          "default": 0.0,
+          "title": "Secondary Width Mm",
+          "type": "number"
+        },
+        "leaf_mass_kg": {
+          "title": "Leaf Mass Kg",
+          "type": "number"
+        },
+        "secondary_mass_kg": {
+          "default": 0.0,
+          "title": "Secondary Mass Kg",
+          "type": "number"
+        },
+        "hinge_count": {
+          "default": 3,
+          "title": "Hinge Count",
+          "type": "integer"
+        },
+        "hinge_catalog_id": {
+          "default": "CFG3030",
+          "title": "Hinge Catalog Id",
+          "type": "string"
+        },
+        "hinge_z_stations_mm": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Hinge Z Stations Mm",
+          "type": "array"
+        },
+        "opening_order": {
+          "default": 0,
+          "title": "Opening Order",
+          "type": "integer"
+        },
+        "part_ids_primary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Part Ids Primary",
+          "type": "array"
+        },
+        "part_ids_secondary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Part Ids Secondary",
+          "type": "array"
+        },
+        "guide_header_member_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Guide Header Member Id"
+        },
+        "guide_rail_eccentricity_mm": {
+          "default": 0.0,
+          "title": "Guide Rail Eccentricity Mm",
+          "type": "number"
+        },
+        "printed_parts_count": {
+          "default": 0,
+          "title": "Printed Parts Count",
+          "type": "integer"
+        },
+        "hardware_parts_count": {
+          "default": 0,
+          "title": "Hardware Parts Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "side",
+        "mechanism",
+        "hinge_pivot_mm",
+        "leaf_width_mm",
+        "leaf_height_mm",
+        "leaf_mass_kg"
+      ],
+      "title": "DoorMechanism",
+      "type": "object"
+    },
+    "EnclosureDimensions": {
+      "description": "Clear internal envelope and machine/workpiece constraints (mm).",
+      "properties": {
+        "width_mm": {
+          "default": 1674.0,
+          "maximum": 2400.0,
+          "minimum": 1400.0,
+          "title": "Width Mm",
+          "type": "number"
+        },
+        "depth_mm": {
+          "default": 1649.0,
+          "maximum": 2400.0,
+          "minimum": 1400.0,
+          "title": "Depth Mm",
+          "type": "number"
+        },
+        "height_mm": {
+          "default": 1080.0,
+          "maximum": 1500.0,
+          "minimum": 700.0,
+          "title": "Height Mm",
+          "type": "number"
+        },
+        "back_opening_width_mm": {
+          "default": 750.0,
+          "maximum": 900.0,
+          "minimum": 600.0,
+          "title": "Back Opening Width Mm",
+          "type": "number"
+        },
+        "machine_width_mm": {
+          "default": 1600.0,
+          "maximum": 2200.0,
+          "minimum": 1000.0,
+          "title": "Machine Width Mm",
+          "type": "number"
+        },
+        "machine_depth_mm": {
+          "default": 1600.0,
+          "maximum": 2200.0,
+          "minimum": 1000.0,
+          "title": "Machine Depth Mm",
+          "type": "number"
+        },
+        "machine_obstacle_height_mm": {
+          "default": 600.0,
+          "description": "Assumed top of Makita router/Z-carriage at Z-home; requires physical measurement.",
+          "maximum": 900.0,
+          "minimum": 400.0,
+          "title": "Machine Obstacle Height Mm",
+          "type": "number"
+        },
+        "workpiece_width_mm": {
+          "default": 1219.2,
+          "maximum": 2000.0,
+          "minimum": 300.0,
+          "title": "Workpiece Width Mm",
+          "type": "number"
+        },
+        "workpiece_depth_mm": {
+          "default": 1219.2,
+          "maximum": 2000.0,
+          "minimum": 300.0,
+          "title": "Workpiece Depth Mm",
+          "type": "number"
+        },
+        "workpiece_thickness_mm": {
+          "default": 100.0,
+          "maximum": 250.0,
+          "minimum": 10.0,
+          "title": "Workpiece Thickness Mm",
+          "type": "number"
+        },
+        "right_wall_clearance_mm": {
+          "default": 250.0,
+          "description": "Workshop wall gap on the inaccessible right side (200-300 mm).",
+          "maximum": 2000.0,
+          "minimum": 50.0,
+          "title": "Right Wall Clearance Mm",
+          "type": "number"
+        },
+        "left_wall_clearance_mm": {
+          "default": 1000.0,
+          "description": "Operator side workspace clearance on the left.",
+          "maximum": 3000.0,
+          "minimum": 200.0,
+          "title": "Left Wall Clearance Mm",
+          "type": "number"
+        },
+        "rear_wall_clearance_mm": {
+          "default": 900.0,
+          "description": "Rear maintenance/door clearance.",
+          "maximum": 3000.0,
+          "minimum": 200.0,
+          "title": "Rear Wall Clearance Mm",
+          "type": "number"
+        },
+        "hose_od_mm": {
+          "default": 40.0,
+          "maximum": 110.0,
+          "minimum": 28.0,
+          "title": "Hose Od Mm",
+          "type": "number"
+        },
+        "hose_min_bend_radius_mm": {
+          "default": 100.0,
+          "maximum": 250.0,
+          "minimum": 50.0,
+          "title": "Hose Min Bend Radius Mm",
+          "type": "number"
+        }
+      },
+      "title": "EnclosureDimensions",
+      "type": "object"
+    },
+    "HoseRouteSpec": {
+      "description": "Vacuum dust-hose routing geometry and parameters (from PR #23 study).",
+      "properties": {
+        "system": {
+          "enum": [
+            "straight-placeholder",
+            "overhead-boom",
+            "xy-trolley"
+          ],
+          "title": "System",
+          "type": "string"
+        },
+        "roof_entry_xy_mm": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Roof Entry Xy Mm",
+          "type": "array"
+        },
+        "roof_underside_z_mm": {
+          "title": "Roof Underside Z Mm",
+          "type": "number"
+        },
+        "obstacle_top_z_mm": {
+          "title": "Obstacle Top Z Mm",
+          "type": "number"
+        },
+        "available_headroom_mm": {
+          "title": "Available Headroom Mm",
+          "type": "number"
+        },
+        "suspension_drop_mm": {
+          "title": "Suspension Drop Mm",
+          "type": "number"
+        },
+        "hose_od_mm": {
+          "title": "Hose Od Mm",
+          "type": "number"
+        },
+        "min_bend_radius_mm": {
+          "title": "Min Bend Radius Mm",
+          "type": "number"
+        },
+        "required_loop_height_mm": {
+          "title": "Required Loop Height Mm",
+          "type": "number"
+        },
+        "hose_mass_kg_per_m": {
+          "default": 0.35,
+          "title": "Hose Mass Kg Per M",
+          "type": "number"
+        },
+        "hose_bend_stiffness_nm_per_rad": {
+          "default": 0.45,
+          "title": "Hose Bend Stiffness Nm Per Rad",
+          "type": "number"
+        },
+        "estimated_total_length_mm": {
+          "default": 2800.0,
+          "title": "Estimated Total Length Mm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "system",
+        "roof_entry_xy_mm",
+        "roof_underside_z_mm",
+        "obstacle_top_z_mm",
+        "available_headroom_mm",
+        "suspension_drop_mm",
+        "hose_od_mm",
+        "min_bend_radius_mm",
+        "required_loop_height_mm"
+      ],
+      "title": "HoseRouteSpec",
+      "type": "object"
+    },
+    "JointConnection": {
+      "description": "Semi-rigid structural joint (corner bracket, gusset, blind connector, hinge).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "catalog_id": {
+          "title": "Catalog Id",
+          "type": "string"
+        },
+        "node_id": {
+          "title": "Node Id",
+          "type": "string"
+        },
+        "member_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Member Ids",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "corner-bracket",
+            "gusset-plate",
+            "blind-connector",
+            "hinge",
+            "rail-adapter",
+            "clamp"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "rotational_stiffness_nmm_per_rad": {
+          "$ref": "#/$defs/RangeValue"
+        },
+        "max_moment_nmm": {
+          "$ref": "#/$defs/RangeValue"
+        },
+        "max_shear_n": {
+          "$ref": "#/$defs/RangeValue"
+        },
+        "fastener_count": {
+          "title": "Fastener Count",
+          "type": "integer"
+        },
+        "onsite_ops": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Onsite Ops",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "catalog_id",
+        "node_id",
+        "member_ids",
+        "kind",
+        "rotational_stiffness_nmm_per_rad",
+        "max_moment_nmm",
+        "max_shear_n",
+        "fastener_count"
+      ],
+      "title": "JointConnection",
+      "type": "object"
+    },
+    "Node3D": {
+      "description": "Structural FEA / topology node in world mm (X right, Y rear, Z up).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "xyz_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Xyz Mm",
+          "type": "array"
+        },
+        "support": {
+          "default": "free",
+          "enum": [
+            "free",
+            "table-contact",
+            "pinned",
+            "fixed"
+          ],
+          "title": "Support",
+          "type": "string"
+        },
+        "tag": {
+          "default": "",
+          "title": "Tag",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "xyz_mm"
+      ],
+      "title": "Node3D",
+      "type": "object"
+    },
+    "PanelElement": {
+      "description": "2D plate/panel (wall, roof, door glazing) in world mm.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "catalog_id": {
+          "title": "Catalog Id",
+          "type": "string"
+        },
+        "center_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Center Mm",
+          "type": "array"
+        },
+        "size_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Size Mm",
+          "type": "array"
+        },
+        "normal_axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ],
+          "title": "Normal Axis",
+          "type": "string"
+        },
+        "thickness_mm": {
+          "title": "Thickness Mm",
+          "type": "number"
+        },
+        "assembly": {
+          "title": "Assembly",
+          "type": "string"
+        },
+        "structural_shear": {
+          "default": false,
+          "title": "Structural Shear",
+          "type": "boolean"
+        },
+        "corner_node_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Corner Node Ids",
+          "type": "array"
+        },
+        "cutouts_mm": {
+          "items": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "title": "Cutouts Mm",
+          "type": "array"
+        },
+        "color": {
+          "default": "#c9a66b",
+          "title": "Color",
+          "type": "string"
+        },
+        "opacity": {
+          "default": 1.0,
+          "title": "Opacity",
+          "type": "number"
+        },
+        "motion_group": {
+          "default": "static",
+          "title": "Motion Group",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "catalog_id",
+        "center_mm",
+        "size_mm",
+        "normal_axis",
+        "thickness_mm",
+        "assembly"
+      ],
+      "title": "PanelElement",
+      "type": "object"
+    },
+    "RangeValue": {
+      "description": "Explicit uncertainty interval [min, nominal, max].",
+      "properties": {
+        "min": {
+          "title": "Min",
+          "type": "number"
+        },
+        "nominal": {
+          "title": "Nominal",
+          "type": "number"
+        },
+        "max": {
+          "title": "Max",
+          "type": "number"
+        },
+        "unit": {
+          "default": "",
+          "title": "Unit",
+          "type": "string"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "verified-spec",
+            "datasheet-estimate",
+            "assumed"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "min",
+        "nominal",
+        "max"
+      ],
+      "title": "RangeValue",
+      "type": "object"
+    },
+    "VariantSpec": {
+      "description": "High-level architectural & parametric configuration for A/B testing.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "dimensions": {
+          "$ref": "#/$defs/EnclosureDimensions"
+        },
+        "frame_profile": {
+          "default": "3060-headers",
+          "enum": [
+            "3030",
+            "3060-headers",
+            "3060-full",
+            "4040"
+          ],
+          "title": "Frame Profile",
+          "type": "string"
+        },
+        "joinery": {
+          "default": "cbr-plus-gussets",
+          "enum": [
+            "cbr-brackets",
+            "cbr-plus-gussets",
+            "heavy-gussets-and-shear"
+          ],
+          "title": "Joinery",
+          "type": "string"
+        },
+        "front_doors": {
+          "default": "polycarb-5mm-inset",
+          "enum": [
+            "glass-4mm-inset",
+            "polycarb-5mm-inset",
+            "polycarb-6mm-mullion"
+          ],
+          "title": "Front Doors",
+          "type": "string"
+        },
+        "side_access": {
+          "default": "swing-doors",
+          "enum": [
+            "bifold-printed-track",
+            "swing-doors",
+            "lift-off-panels"
+          ],
+          "title": "Side Access",
+          "type": "string"
+        },
+        "roof_style": {
+          "default": "three-panel-clamped",
+          "enum": [
+            "six-panel-bolted",
+            "four-panel-clamped",
+            "three-panel-clamped",
+            "two-panel-hinged"
+          ],
+          "title": "Roof Style",
+          "type": "string"
+        },
+        "wall_material": {
+          "default": "plywood-9mm",
+          "enum": [
+            "wood-6mm",
+            "plywood-9mm",
+            "plywood-12mm"
+          ],
+          "title": "Wall Material",
+          "type": "string"
+        },
+        "hose_system": {
+          "default": "overhead-boom",
+          "enum": [
+            "straight-placeholder",
+            "overhead-boom",
+            "xy-trolley"
+          ],
+          "title": "Hose System",
+          "type": "string"
+        },
+        "hinge_class": {
+          "default": "metal-heavy-duty",
+          "enum": [
+            "cfg-3030-pa6",
+            "metal-heavy-duty"
+          ],
+          "title": "Hinge Class",
+          "type": "string"
+        },
+        "include_shear_walls": {
+          "default": true,
+          "title": "Include Shear Walls",
+          "type": "boolean"
+        },
+        "include_base_gasket": {
+          "default": true,
+          "title": "Include Base Gasket",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "VariantSpec",
+      "type": "object"
+    },
+    "VisualPart": {
+      "description": "Lightweight box/cylinder primitive for interactive 3D viewport & export.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "extrusion",
+            "panel",
+            "glazing",
+            "hardware",
+            "hose",
+            "reference",
+            "printed"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "assembly": {
+          "title": "Assembly",
+          "type": "string"
+        },
+        "center_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Center Mm",
+          "type": "array"
+        },
+        "size_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Size Mm",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rotation Deg",
+          "type": "array"
+        },
+        "shape": {
+          "default": "box",
+          "enum": [
+            "box",
+            "cylinder"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "color": {
+          "default": "#9aa6b2",
+          "title": "Color",
+          "type": "string"
+        },
+        "opacity": {
+          "default": 1.0,
+          "title": "Opacity",
+          "type": "number"
+        },
+        "motion_group": {
+          "default": "static",
+          "title": "Motion Group",
+          "type": "string"
+        },
+        "catalog_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Catalog Id"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "assembly",
+        "center_mm",
+        "size_mm"
+      ],
+      "title": "VisualPart",
+      "type": "object"
+    }
+  },
+  "description": "Compiled, deterministic engineering representation of a VariantSpec.",
+  "properties": {
+    "schema_version": {
+      "default": "4.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "revision": {
+      "title": "Revision",
+      "type": "string"
+    },
+    "variant": {
+      "$ref": "#/$defs/VariantSpec"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/Node3D"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "beams": {
+      "items": {
+        "$ref": "#/$defs/BeamMember"
+      },
+      "title": "Beams",
+      "type": "array"
+    },
+    "panels": {
+      "items": {
+        "$ref": "#/$defs/PanelElement"
+      },
+      "title": "Panels",
+      "type": "array"
+    },
+    "joints": {
+      "items": {
+        "$ref": "#/$defs/JointConnection"
+      },
+      "title": "Joints",
+      "type": "array"
+    },
+    "doors": {
+      "items": {
+        "$ref": "#/$defs/DoorMechanism"
+      },
+      "title": "Doors",
+      "type": "array"
+    },
+    "visual_parts": {
+      "items": {
+        "$ref": "#/$defs/VisualPart"
+      },
+      "title": "Visual Parts",
+      "type": "array"
+    },
+    "hose": {
+      "$ref": "#/$defs/HoseRouteSpec"
+    },
+    "total_mass_kg": {
+      "title": "Total Mass Kg",
+      "type": "number"
+    },
+    "center_of_mass_mm": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Center Of Mass Mm",
+      "type": "array"
+    }
+  },
+  "required": [
+    "revision",
+    "variant",
+    "nodes",
+    "beams",
+    "panels",
+    "joints",
+    "doors",
+    "visual_parts",
+    "hose",
+    "total_mass_kg",
+    "center_of_mass_mm"
+  ],
+  "title": "DesignGraph",
+  "type": "object"
+}

@@ -1,0 +1,543 @@
+"""Declarative Pydantic v2 schema for Workbench Enclosure V4.
+
+All lengths are millimetres (mm), forces Newtons (N), stresses MPa (N/mm^2),
+masses kilograms (kg), angles degrees unless suffixed `_rad`, stiffnesses N/mm
+or N*mm/rad, prices EUR. Every approximated parameter retains explicit
+provenance and [min, nominal, max] uncertainty bounds.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Provenance = Literal["verified-spec", "datasheet-estimate", "assumed"]
+Severity = Literal["hard", "advisory"]
+CheckStatus = Literal["pass", "fail", "warn"]
+
+FrameProfileChoice = Literal["3030", "3060-headers", "3060-full", "4040"]
+JoineryChoice = Literal["cbr-brackets", "cbr-plus-gussets", "heavy-gussets-and-shear"]
+FrontDoorChoice = Literal["glass-4mm-inset", "polycarb-5mm-inset", "polycarb-6mm-mullion"]
+SideAccessChoice = Literal["bifold-printed-track", "swing-doors", "lift-off-panels"]
+RoofStyleChoice = Literal["six-panel-bolted", "four-panel-clamped", "three-panel-clamped", "two-panel-hinged"]
+WallMaterialChoice = Literal["wood-6mm", "plywood-9mm", "plywood-12mm"]
+HoseSystemChoice = Literal["straight-placeholder", "overhead-boom", "xy-trolley"]
+HingeClassChoice = Literal["cfg-3030-pa6", "metal-heavy-duty"]
+
+
+class RangeValue(BaseModel):
+    """Explicit uncertainty interval [min, nominal, max]."""
+
+    model_config = ConfigDict(frozen=True)
+
+    min: float
+    nominal: float
+    max: float
+    unit: str = ""
+    provenance: Provenance = "assumed"
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _check_order(self) -> RangeValue:
+        if not (self.min <= self.nominal <= self.max):
+            raise ValueError(f"Range must satisfy min <= nominal <= max: {self}")
+        return self
+
+
+class EnclosureDimensions(BaseModel):
+    """Clear internal envelope and machine/workpiece constraints (mm)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    width_mm: float = Field(default=1674.0, ge=1400.0, le=2400.0)
+    depth_mm: float = Field(default=1649.0, ge=1400.0, le=2400.0)
+    height_mm: float = Field(default=1080.0, ge=700.0, le=1500.0)
+    back_opening_width_mm: float = Field(default=750.0, ge=600.0, le=900.0)
+    machine_width_mm: float = Field(default=1600.0, ge=1000.0, le=2200.0)
+    machine_depth_mm: float = Field(default=1600.0, ge=1000.0, le=2200.0)
+    machine_obstacle_height_mm: float = Field(
+        default=600.0,
+        ge=400.0,
+        le=900.0,
+        description="Assumed top of Makita router/Z-carriage at Z-home; requires physical measurement.",
+    )
+    workpiece_width_mm: float = Field(default=1219.2, ge=300.0, le=2000.0)
+    workpiece_depth_mm: float = Field(default=1219.2, ge=300.0, le=2000.0)
+    workpiece_thickness_mm: float = Field(default=100.0, ge=10.0, le=250.0)
+    right_wall_clearance_mm: float = Field(
+        default=250.0,
+        ge=50.0,
+        le=2000.0,
+        description="Workshop wall gap on the inaccessible right side (200-300 mm).",
+    )
+    left_wall_clearance_mm: float = Field(
+        default=1000.0,
+        ge=200.0,
+        le=3000.0,
+        description="Operator side workspace clearance on the left.",
+    )
+    rear_wall_clearance_mm: float = Field(
+        default=900.0,
+        ge=200.0,
+        le=3000.0,
+        description="Rear maintenance/door clearance.",
+    )
+    hose_od_mm: float = Field(default=40.0, ge=28.0, le=110.0)
+    hose_min_bend_radius_mm: float = Field(default=100.0, ge=50.0, le=250.0)
+
+
+class VariantSpec(BaseModel):
+    """High-level architectural & parametric configuration for A/B testing."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(min_length=1, max_length=64)
+    name: str
+    description: str = ""
+    dimensions: EnclosureDimensions = Field(default_factory=EnclosureDimensions)
+    frame_profile: FrameProfileChoice = "3060-headers"
+    joinery: JoineryChoice = "cbr-plus-gussets"
+    front_doors: FrontDoorChoice = "polycarb-5mm-inset"
+    side_access: SideAccessChoice = "swing-doors"
+    roof_style: RoofStyleChoice = "three-panel-clamped"
+    wall_material: WallMaterialChoice = "plywood-9mm"
+    hose_system: HoseSystemChoice = "overhead-boom"
+    hinge_class: HingeClassChoice = "metal-heavy-duty"
+    include_shear_walls: bool = True
+    include_base_gasket: bool = True
+
+
+# ---------------------------------------------------------------------------
+# Compiled Design Graph (authoritative geometry + physics + BOM structure)
+# ---------------------------------------------------------------------------
+
+
+class Node3D(BaseModel):
+    """Structural FEA / topology node in world mm (X right, Y rear, Z up)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    xyz_mm: tuple[float, float, float]
+    support: Literal["free", "table-contact", "pinned", "fixed"] = "free"
+    tag: str = ""
+
+
+class BeamMember(BaseModel):
+    """1D structural beam/extrusion member between two nodes."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    catalog_id: str
+    node_i: str
+    node_j: str
+    section_width_mm: float
+    section_height_mm: float
+    roll_deg: float = 0.0
+    length_mm: float
+    assembly: str
+    joint_i_id: str | None = None
+    joint_j_id: str | None = None
+    color: str = "#9aa6b2"
+    motion_group: str = "static"
+
+
+class PanelElement(BaseModel):
+    """2D plate/panel (wall, roof, door glazing) in world mm."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    catalog_id: str
+    center_mm: tuple[float, float, float]
+    size_mm: tuple[float, float, float]  # world-aligned box before rotation
+    normal_axis: Literal["x", "y", "z"]
+    thickness_mm: float
+    assembly: str
+    structural_shear: bool = False
+    corner_node_ids: list[str] = Field(default_factory=list)
+    cutouts_mm: list[dict[str, float]] = Field(default_factory=list)
+    color: str = "#c9a66b"
+    opacity: float = 1.0
+    motion_group: str = "static"
+
+
+class JointConnection(BaseModel):
+    """Semi-rigid structural joint (corner bracket, gusset, blind connector, hinge)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    catalog_id: str
+    node_id: str
+    member_ids: list[str]
+    kind: Literal["corner-bracket", "gusset-plate", "blind-connector", "hinge", "rail-adapter", "clamp"]
+    rotational_stiffness_nmm_per_rad: RangeValue
+    max_moment_nmm: RangeValue
+    max_shear_n: RangeValue
+    fastener_count: int
+    onsite_ops: list[str] = Field(default_factory=list)
+
+
+class DoorMechanism(BaseModel):
+    """Kinematic & dynamic door definition."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    side: Literal["front-left", "front-right", "left-rear", "back-right"]
+    mechanism: Literal["swing", "bifold-track", "lift-off"]
+    hinge_pivot_mm: tuple[float, float, float]
+    hinge_axis: tuple[float, float, float] = (0.0, 0.0, 1.0)
+    open_angle_deg: float = 100.0
+    swing_sign: Literal[-1, 1] = 1
+    leaf_width_mm: float
+    leaf_height_mm: float
+    secondary_width_mm: float = 0.0
+    leaf_mass_kg: float
+    secondary_mass_kg: float = 0.0
+    hinge_count: int = 3
+    hinge_catalog_id: str = "CFG3030"
+    hinge_z_stations_mm: list[float] = Field(default_factory=list)
+    opening_order: int = 0  # 0 = independent, 1 = open first (front-right), 2 = open second
+    part_ids_primary: list[str] = Field(default_factory=list)
+    part_ids_secondary: list[str] = Field(default_factory=list)
+    guide_header_member_id: str | None = None
+    guide_rail_eccentricity_mm: float = 0.0
+    printed_parts_count: int = 0
+    hardware_parts_count: int = 0
+
+
+class VisualPart(BaseModel):
+    """Lightweight box/cylinder primitive for interactive 3D viewport & export."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    category: Literal[
+        "extrusion",
+        "panel",
+        "glazing",
+        "hardware",
+        "hose",
+        "reference",
+        "printed",
+    ]
+    assembly: str
+    center_mm: tuple[float, float, float]
+    size_mm: tuple[float, float, float]
+    rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    shape: Literal["box", "cylinder"] = "box"
+    color: str = "#9aa6b2"
+    opacity: float = 1.0
+    motion_group: str = "static"
+    catalog_id: str | None = None
+
+
+class HoseRouteSpec(BaseModel):
+    """Vacuum dust-hose routing geometry and parameters (from PR #23 study)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    system: HoseSystemChoice
+    roof_entry_xy_mm: tuple[float, float]
+    roof_underside_z_mm: float
+    obstacle_top_z_mm: float
+    available_headroom_mm: float
+    suspension_drop_mm: float
+    hose_od_mm: float
+    min_bend_radius_mm: float
+    required_loop_height_mm: float
+    hose_mass_kg_per_m: float = 0.35
+    hose_bend_stiffness_nm_per_rad: float = 0.45
+    estimated_total_length_mm: float = 2800.0
+
+
+class DesignGraph(BaseModel):
+    """Compiled, deterministic engineering representation of a VariantSpec."""
+
+    model_config = ConfigDict(frozen=True)
+
+    schema_version: str = "4.0.0"
+    revision: str
+    variant: VariantSpec
+    nodes: list[Node3D]
+    beams: list[BeamMember]
+    panels: list[PanelElement]
+    joints: list[JointConnection]
+    doors: list[DoorMechanism]
+    visual_parts: list[VisualPart]
+    hose: HoseRouteSpec
+    total_mass_kg: float
+    center_of_mass_mm: tuple[float, float, float]
+
+
+# ---------------------------------------------------------------------------
+# Simulation, Invariant, BOM, Mountability & Evaluation Outputs
+# ---------------------------------------------------------------------------
+
+
+class LoadCaseResult(BaseModel):
+    """Result of one 3D FEA static load case."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    description: str
+    joint_stiffness_scenario: Literal["conservative", "nominal", "rigid"]
+    max_displacement_mm: float
+    max_displacement_node: str
+    front_beam_sag_mm: float
+    racking_drift_mm: float
+    max_beam_stress_mpa: float
+    max_beam_utilization: float
+    max_joint_utilization: float
+    worst_joint_id: str
+    node_displacements_mm: dict[str, tuple[float, float, float]]
+    beam_utilizations: dict[str, float]
+
+
+class DoorSagResult(BaseModel):
+    """Cantilever sag and hinge/post load result for a door."""
+
+    model_config = ConfigDict(frozen=True)
+
+    door_id: str
+    mechanism: str
+    leaf_mass_kg: float
+    open_tip_sag_mm: float
+    closed_hinge_moment_nm: float
+    hinge_load_utilization: float
+    header_twist_deflection_mm: float = 0.0
+
+
+class PanelFlexResult(BaseModel):
+    """Kirchhoff/Mindlin rectangular plate deflection check."""
+
+    model_config = ConfigDict(frozen=True)
+
+    panel_id: str
+    assembly: str
+    span_short_mm: float
+    span_long_mm: float
+    thickness_mm: float
+    gravity_sag_mm: float
+    live_load_sag_mm: float
+    max_stress_mpa: float
+    utilization: float
+
+
+class FeaReport(BaseModel):
+    """Complete structural FEA report including uncertainty sweeps & modal analysis."""
+
+    model_config = ConfigDict(frozen=True)
+
+    solver: str = "3D-Timoshenko-SemiRigid-DirectStiffness-v4"
+    solve_time_ms: float
+    load_cases: list[LoadCaseResult]
+    door_sag: list[DoorSagResult]
+    panel_flex: list[PanelFlexResult]
+    first_modal_freq_hz: float
+    second_modal_freq_hz: float
+    conservative_max_racking_mm: float
+    nominal_max_racking_mm: float
+    conservative_front_sag_mm: float
+    nominal_front_sag_mm: float
+    worst_door_sag_mm: float
+    worst_hinge_utilization: float
+    worst_joint_utilization: float
+    worst_beam_utilization: float
+    worst_panel_sag_mm: float
+    structural_safety_factor: float
+
+
+class PhysicsFrame(BaseModel):
+    """One recorded simulation keyframe for 3D playback."""
+
+    model_config = ConfigDict(frozen=True)
+
+    t_s: float
+    door_angles_deg: dict[str, float] = Field(default_factory=dict)
+    door_secondary_angles_deg: dict[str, float] = Field(default_factory=dict)
+    gantry_xy_mm: tuple[float, float] = (837.0, 824.5)
+    hose_points_mm: list[tuple[float, float, float]] = Field(default_factory=list)
+    peak_force_n: float = 0.0
+    frame_tilt_deg: float = 0.0
+
+
+class DoorDynamicTest(BaseModel):
+    """MuJoCo dynamic opening/closing + jam-sensitivity test for a door."""
+
+    model_config = ConfigDict(frozen=True)
+
+    door_id: str
+    mechanism: str
+    target_angle_deg: float
+    achieved_angle_deg: float
+    peak_pull_force_n: float
+    steady_pull_force_n: float
+    jammed: bool
+    jam_risk_score: float = Field(ge=0.0, le=1.0)
+    hinge_peak_reaction_n: float
+    note: str = ""
+
+
+class HoseDynamicTest(BaseModel):
+    """MuJoCo articulated vacuum hose sweep across CNC XY travel."""
+
+    model_config = ConfigDict(frozen=True)
+
+    system: HoseSystemChoice
+    headroom_margin_mm: float
+    min_achieved_clearance_mm: float
+    peak_carriage_drag_n: float
+    max_hose_bend_angle_deg: float
+    snagged_or_kinked: bool
+    frames: list[PhysicsFrame] = Field(default_factory=list)
+    note: str = ""
+
+
+class StabilityTest(BaseModel):
+    """MuJoCo whole-enclosure stability and tip-over test with all doors open."""
+
+    model_config = ConfigDict(frozen=True)
+
+    all_doors_open_com_margin_mm: float
+    tip_over_push_force_n: float
+    max_tilt_under_150n_deg: float
+    stable: bool
+
+
+class MujocoReport(BaseModel):
+    """Full MuJoCo multi-body physical simulation report."""
+
+    model_config = ConfigDict(frozen=True)
+
+    engine: str
+    solve_time_ms: float
+    door_tests: list[DoorDynamicTest]
+    hose_test: HoseDynamicTest
+    stability_test: StabilityTest
+    door_playback_frames: list[PhysicsFrame] = Field(default_factory=list)
+    any_door_jammed: bool
+    max_door_pull_force_n: float
+    hose_snag_free: bool
+    stable: bool
+
+
+class InvariantResult(BaseModel):
+    """One named engineering invariant evaluated against measured physics/geometry."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    category: Literal["structure", "dynamics", "geometry", "hose", "mounting", "budget"]
+    severity: Severity
+    status: CheckStatus
+    title: str
+    measured: float
+    limit: float
+    unit: str
+    comparison: Literal["<=", ">="]
+    provenance: Provenance
+    message: str
+
+
+class BomLineItem(BaseModel):
+    """Aggregated Bill of Materials line item with provenance and cost interval."""
+
+    model_config = ConfigDict(frozen=True)
+
+    catalog_id: str
+    name: str
+    category: str
+    supplier: str
+    product_code: str
+    quantity: int
+    unit: str
+    cut_lengths_mm: list[float] = Field(default_factory=list)
+    total_length_m: float = 0.0
+    total_area_m2: float = 0.0
+    mass_kg: float
+    unit_price_eur: RangeValue
+    total_price_eur: RangeValue
+    provenance: Provenance
+    notes: str = ""
+
+
+class BomReport(BaseModel):
+    """Full BOM and cost range breakdown."""
+
+    model_config = ConfigDict(frozen=True)
+
+    lines: list[BomLineItem]
+    total_price_eur: RangeValue
+    cost_by_category_eur: dict[str, float]
+    total_mass_kg: float
+    verified_cost_share_pct: float
+
+
+class MountabilityReport(BaseModel):
+    """Quantitative ease-of-mounting and maintenance assessment."""
+
+    model_config = ConfigDict(frozen=True)
+
+    score_0_to_100: float = Field(ge=0.0, le=100.0)
+    total_part_count: int
+    unique_sku_count: int
+    total_fastener_count: int
+    roof_fastener_count: int
+    printed_part_count: int
+    onsite_metal_ops_count: int
+    onsite_ops_list: list[str]
+    estimated_assembly_hours: RangeValue
+    roof_panel_removal_seconds: float
+    two_person_steps: int
+    notes: list[str] = Field(default_factory=list)
+
+
+class ScoreCard(BaseModel):
+    """Normalized A/B comparison scorecard (0-100) + hard pass/fail gate."""
+
+    model_config = ConfigDict(frozen=True)
+
+    solidity_score: float = Field(ge=0.0, le=100.0)
+    mountability_score: float = Field(ge=0.0, le=100.0)
+    price_score: float = Field(ge=0.0, le=100.0)
+    overall_score: float = Field(ge=0.0, le=100.0)
+    hard_invariants_passed: int
+    hard_invariants_total: int
+    hard_invariants_failed: int
+    warnings_count: int
+    all_hard_passed: bool
+
+
+class VariantEvaluation(BaseModel):
+    """Complete evaluation package for a single variant."""
+
+    model_config = ConfigDict(frozen=True)
+
+    design: DesignGraph
+    fea: FeaReport
+    mujoco: MujocoReport
+    bom: BomReport
+    mountability: MountabilityReport
+    invariants: list[InvariantResult]
+    scorecard: ScoreCard
+
+
+class ComparisonSummary(BaseModel):
+    """Side-by-side A/B evaluation across multiple variants."""
+
+    model_config = ConfigDict(frozen=True)
+
+    evaluations: list[VariantEvaluation]
+    recommended_variant_id: str
+    pareto_frontier_ids: list[str]

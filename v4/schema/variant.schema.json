@@ -1,0 +1,238 @@
+{
+  "$defs": {
+    "EnclosureDimensions": {
+      "description": "Clear internal envelope and machine/workpiece constraints (mm).",
+      "properties": {
+        "width_mm": {
+          "default": 1674.0,
+          "maximum": 2400.0,
+          "minimum": 1400.0,
+          "title": "Width Mm",
+          "type": "number"
+        },
+        "depth_mm": {
+          "default": 1649.0,
+          "maximum": 2400.0,
+          "minimum": 1400.0,
+          "title": "Depth Mm",
+          "type": "number"
+        },
+        "height_mm": {
+          "default": 1080.0,
+          "maximum": 1500.0,
+          "minimum": 700.0,
+          "title": "Height Mm",
+          "type": "number"
+        },
+        "back_opening_width_mm": {
+          "default": 750.0,
+          "maximum": 900.0,
+          "minimum": 600.0,
+          "title": "Back Opening Width Mm",
+          "type": "number"
+        },
+        "machine_width_mm": {
+          "default": 1600.0,
+          "maximum": 2200.0,
+          "minimum": 1000.0,
+          "title": "Machine Width Mm",
+          "type": "number"
+        },
+        "machine_depth_mm": {
+          "default": 1600.0,
+          "maximum": 2200.0,
+          "minimum": 1000.0,
+          "title": "Machine Depth Mm",
+          "type": "number"
+        },
+        "machine_obstacle_height_mm": {
+          "default": 600.0,
+          "description": "Assumed top of Makita router/Z-carriage at Z-home; requires physical measurement.",
+          "maximum": 900.0,
+          "minimum": 400.0,
+          "title": "Machine Obstacle Height Mm",
+          "type": "number"
+        },
+        "workpiece_width_mm": {
+          "default": 1219.2,
+          "maximum": 2000.0,
+          "minimum": 300.0,
+          "title": "Workpiece Width Mm",
+          "type": "number"
+        },
+        "workpiece_depth_mm": {
+          "default": 1219.2,
+          "maximum": 2000.0,
+          "minimum": 300.0,
+          "title": "Workpiece Depth Mm",
+          "type": "number"
+        },
+        "workpiece_thickness_mm": {
+          "default": 100.0,
+          "maximum": 250.0,
+          "minimum": 10.0,
+          "title": "Workpiece Thickness Mm",
+          "type": "number"
+        },
+        "right_wall_clearance_mm": {
+          "default": 250.0,
+          "description": "Workshop wall gap on the inaccessible right side (200-300 mm).",
+          "maximum": 2000.0,
+          "minimum": 50.0,
+          "title": "Right Wall Clearance Mm",
+          "type": "number"
+        },
+        "left_wall_clearance_mm": {
+          "default": 1000.0,
+          "description": "Operator side workspace clearance on the left.",
+          "maximum": 3000.0,
+          "minimum": 200.0,
+          "title": "Left Wall Clearance Mm",
+          "type": "number"
+        },
+        "rear_wall_clearance_mm": {
+          "default": 900.0,
+          "description": "Rear maintenance/door clearance.",
+          "maximum": 3000.0,
+          "minimum": 200.0,
+          "title": "Rear Wall Clearance Mm",
+          "type": "number"
+        },
+        "hose_od_mm": {
+          "default": 40.0,
+          "maximum": 110.0,
+          "minimum": 28.0,
+          "title": "Hose Od Mm",
+          "type": "number"
+        },
+        "hose_min_bend_radius_mm": {
+          "default": 100.0,
+          "maximum": 250.0,
+          "minimum": 50.0,
+          "title": "Hose Min Bend Radius Mm",
+          "type": "number"
+        }
+      },
+      "title": "EnclosureDimensions",
+      "type": "object"
+    }
+  },
+  "description": "High-level architectural & parametric configuration for A/B testing.",
+  "properties": {
+    "id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "dimensions": {
+      "$ref": "#/$defs/EnclosureDimensions"
+    },
+    "frame_profile": {
+      "default": "3060-headers",
+      "enum": [
+        "3030",
+        "3060-headers",
+        "3060-full",
+        "4040"
+      ],
+      "title": "Frame Profile",
+      "type": "string"
+    },
+    "joinery": {
+      "default": "cbr-plus-gussets",
+      "enum": [
+        "cbr-brackets",
+        "cbr-plus-gussets",
+        "heavy-gussets-and-shear"
+      ],
+      "title": "Joinery",
+      "type": "string"
+    },
+    "front_doors": {
+      "default": "polycarb-5mm-inset",
+      "enum": [
+        "glass-4mm-inset",
+        "polycarb-5mm-inset",
+        "polycarb-6mm-mullion"
+      ],
+      "title": "Front Doors",
+      "type": "string"
+    },
+    "side_access": {
+      "default": "swing-doors",
+      "enum": [
+        "bifold-printed-track",
+        "swing-doors",
+        "lift-off-panels"
+      ],
+      "title": "Side Access",
+      "type": "string"
+    },
+    "roof_style": {
+      "default": "three-panel-clamped",
+      "enum": [
+        "six-panel-bolted",
+        "four-panel-clamped",
+        "three-panel-clamped",
+        "two-panel-hinged"
+      ],
+      "title": "Roof Style",
+      "type": "string"
+    },
+    "wall_material": {
+      "default": "plywood-9mm",
+      "enum": [
+        "wood-6mm",
+        "plywood-9mm",
+        "plywood-12mm"
+      ],
+      "title": "Wall Material",
+      "type": "string"
+    },
+    "hose_system": {
+      "default": "overhead-boom",
+      "enum": [
+        "straight-placeholder",
+        "overhead-boom",
+        "xy-trolley"
+      ],
+      "title": "Hose System",
+      "type": "string"
+    },
+    "hinge_class": {
+      "default": "metal-heavy-duty",
+      "enum": [
+        "cfg-3030-pa6",
+        "metal-heavy-duty"
+      ],
+      "title": "Hinge Class",
+      "type": "string"
+    },
+    "include_shear_walls": {
+      "default": true,
+      "title": "Include Shear Walls",
+      "type": "boolean"
+    },
+    "include_base_gasket": {
+      "default": true,
+      "title": "Include Base Gasket",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "VariantSpec",
+  "type": "object"
+}

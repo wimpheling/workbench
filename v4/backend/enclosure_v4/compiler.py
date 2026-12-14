@@ -1,0 +1,957 @@
+"""Deterministic parametric compiler: VariantSpec -> DesignGraph.
+
+World coordinate convention (mm):
+  X: left (0) -> right (W)
+  Y: front (0) -> rear (D)
+  Z: base clear plane (0) -> top clear plane (H)
+
+Frame extrusion centrelines sit half a profile thickness outside the clear
+envelope so clear internal dimensions remain exact across 3030 / 3060 / 4040.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+
+from .catalog import JOINTS, PANELS, PROFILES
+from .schema import (
+    BeamMember,
+    DesignGraph,
+    DoorMechanism,
+    HoseRouteSpec,
+    JointConnection,
+    Node3D,
+    PanelElement,
+    RangeValue,
+    VariantSpec,
+    VisualPart,
+)
+
+
+def _dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return math.sqrt(sum((a[i] - b[i]) ** 2 for i in range(3)))
+
+
+def _mid(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+    return ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0)
+
+
+def _profile_selection(variant: VariantSpec) -> tuple[str, str, str, str, float]:
+    """Return (post_code, front_header_code, side_header_code, roof_beam_code, nominal_w_mm)."""
+    if variant.frame_profile == "4040":
+        return ("AST04004004", "AST04004004", "AST04004004", "AST04004004", 40.0)
+    if variant.frame_profile == "3060-full":
+        return ("AST03006006", "AST03006006", "AST03006006", "AST03006006", 30.0)
+    if variant.frame_profile == "3060-headers":
+        roof_code = (
+            "AST03006006"
+            if variant.roof_style == "six-panel-bolted"
+            else "AST03003004"
+        )
+        return ("AST03003004", "AST03006006", "AST03003004", roof_code, 30.0)
+    # "3030"
+    roof_code = (
+        "AST03006006" if variant.roof_style == "six-panel-bolted" else "AST03003004"
+    )
+    return ("AST03003004", "AST03003004", "AST03003004", roof_code, 30.0)
+
+
+def _wall_panel_code(variant: VariantSpec) -> str:
+    return {
+        "wood-6mm": "WOOD-6MM",
+        "plywood-9mm": "PLY-9MM",
+        "plywood-12mm": "PLY-12MM",
+    }[variant.wall_material]
+
+
+def _front_glazing_code(variant: VariantSpec) -> str:
+    return {
+        "glass-4mm-inset": "GLASS-4MM",
+        "polycarb-5mm-inset": "PC-5MM",
+        "polycarb-6mm-mullion": "PC-6MM",
+    }[variant.front_doors]
+
+
+def _hinge_code(variant: VariantSpec) -> str:
+    return "CFG3030" if variant.hinge_class == "cfg-3030-pa6" else "HINGE-ZN-HEAVY"
+
+
+def _joint_hw_for_corner(variant: VariantSpec) -> tuple[str, int]:
+    """Return (catalog_id, count_per_corner) for primary frame corner joints."""
+    if variant.frame_profile == "4040":
+        return ("CBR4040", 2 if variant.joinery != "cbr-brackets" else 1)
+    if variant.joinery == "cbr-brackets":
+        return ("CBR3030", 1)
+    if variant.joinery == "cbr-plus-gussets":
+        return ("CJP3030L", 1)
+    return ("CJP3030L", 2)
+
+
+def _scale_range(r: RangeValue, factor: float) -> RangeValue:
+    return RangeValue(
+        min=r.min * factor,
+        nominal=r.nominal * factor,
+        max=r.max * factor,
+        unit=r.unit,
+        provenance=r.provenance,
+        note=r.note,
+    )
+
+
+def compile_variant(variant: VariantSpec) -> DesignGraph:
+    """Compile a declarative VariantSpec into a complete DesignGraph."""
+    dims = variant.dimensions
+    W, D, H = dims.width_mm, dims.depth_mm, dims.height_mm
+    post_code, front_hdr_code, side_hdr_code, roof_beam_code, p = _profile_selection(variant)
+    half = p / 2.0
+
+    # Key frame coordinates (mm)
+    x_l = -half
+    x_r = W + half
+    y_f = -half
+    y_b = D + half
+    z_bot = -half
+    z_top = H + half
+
+    # Midposts for left-rear and back-right openings
+    y_left_mid = D / 2.0 - half
+    x_back_mid = W - dims.back_opening_width_mm - half
+    x_front_mid = W / 2.0
+
+    # Roof crossbar Y stations
+    if variant.roof_style in ("six-panel-bolted", "three-panel-clamped"):
+        roof_ys = [D / 3.0, 2.0 * D / 3.0]
+    elif variant.roof_style == "four-panel-clamped":
+        roof_ys = [D / 2.0]
+    else:  # two-panel-hinged
+        roof_ys = [D / 2.0]
+
+    # ------------------------------------------------------------------
+    # 1. Structural Nodes
+    # ------------------------------------------------------------------
+    nodes: dict[str, Node3D] = {}
+
+    def add_node(
+        nid: str,
+        x: float,
+        y: float,
+        z: float,
+        support: str = "free",
+        tag: str = "",
+    ) -> str:
+        nodes[nid] = Node3D(id=nid, xyz_mm=(x, y, z), support=support, tag=tag)  # type: ignore[arg-type]
+        return nid
+
+    # Four corner posts (base sits on continuous tabletop -> table-contact)
+    add_node("N_FL_B", x_l, y_f, z_bot, "table-contact", "corner-base")
+    add_node("N_FR_B", x_r, y_f, z_bot, "table-contact", "corner-base")
+    add_node("N_RL_B", x_l, y_b, z_bot, "table-contact", "corner-base")
+    add_node("N_RR_B", x_r, y_b, z_bot, "table-contact", "corner-base")
+
+    add_node("N_FL_T", x_l, y_f, z_top, "free", "corner-top")
+    add_node("N_FR_T", x_r, y_f, z_top, "free", "corner-top")
+    add_node("N_RL_T", x_l, y_b, z_top, "free", "corner-top")
+    add_node("N_RR_T", x_r, y_b, z_top, "free", "corner-top")
+
+    # Front header midpoint (for beam sag measurement & optional mullion)
+    add_node("N_FM_T", x_front_mid, y_f, z_top, "free", "front-header-mid")
+    add_node("N_FM_B", x_front_mid, y_f, z_bot, "table-contact", "front-base-mid")
+
+    # Left midpost (divides fixed front-left wall from left-rear opening)
+    add_node("N_LM_B", x_l, y_left_mid, z_bot, "table-contact", "left-mid-base")
+    add_node("N_LM_T", x_l, y_left_mid, z_top, "free", "left-mid-top")
+
+    # Rear midpost (divides fixed back-left wall from back-right opening)
+    add_node("N_BM_B", x_back_mid, y_b, z_bot, "table-contact", "back-mid-base")
+    add_node("N_BM_T", x_back_mid, y_b, z_top, "free", "back-mid-top")
+
+    # Right midpost (at mid-depth for roof crossbar / wall support)
+    add_node("N_RM_B", x_r, D / 2.0, z_bot, "table-contact", "right-mid-base")
+    add_node("N_RM_T", x_r, D / 2.0, z_top, "free", "right-mid-top")
+
+    # Roof crossbar nodes along left & right top rails (reuse midpost node if coincident)
+    roof_bar_nodes: list[tuple[str, str, str, float]] = []
+    for idx, ry in enumerate(roof_ys):
+        nl = "N_LM_T" if abs(ry - y_left_mid) <= 20.0 else add_node(f"N_RB{idx}_L", x_l, ry, z_top, "free", "roof-bar-left")
+        nm = add_node(f"N_RB{idx}_M", W / 2.0, ry, z_top, "free", "roof-bar-mid")
+        nr = "N_RM_T" if abs(ry - D / 2.0) <= 20.0 else add_node(f"N_RB{idx}_R", x_r, ry, z_top, "free", "roof-bar-right")
+        roof_bar_nodes.append((nl, nm, nr, ry))
+
+    # ------------------------------------------------------------------
+    # 2. Structural Beams & Joints
+    # ------------------------------------------------------------------
+    beams: list[BeamMember] = []
+    joints: list[JointConnection] = []
+    visual_parts: list[VisualPart] = []
+
+    corner_hw_id, corner_hw_mult = _joint_hw_for_corner(variant)
+
+    def add_joint(
+        jid: str,
+        hw_id: str,
+        node_id: str,
+        member_ids: list[str],
+        mult: float = 1.0,
+        onsite_ops: list[str] | None = None,
+    ) -> str:
+        spec = JOINTS[hw_id]
+        joints.append(
+            JointConnection(
+                id=jid,
+                catalog_id=hw_id,
+                node_id=node_id,
+                member_ids=member_ids,
+                kind=spec.kind,  # type: ignore[arg-type]
+                rotational_stiffness_nmm_per_rad=_scale_range(
+                    spec.rotational_stiffness_nmm_per_rad, mult
+                ),
+                max_moment_nmm=_scale_range(spec.max_moment_nmm, mult),
+                max_shear_n=_scale_range(spec.max_shear_n, mult),
+                fastener_count=int(spec.fastener_count * mult),
+                onsite_ops=onsite_ops or [],
+            )
+        )
+        return jid
+
+    def add_beam(
+        bid: str,
+        name: str,
+        cat_id: str,
+        ni: str,
+        nj: str,
+        assembly: str = "frame",
+        roll_deg: float = 0.0,
+        ji: str | None = None,
+        jj: str | None = None,
+        color: str = "#9aa6b2",
+    ) -> BeamMember:
+        prof = PROFILES[cat_id]
+        pi = nodes[ni].xyz_mm
+        pj = nodes[nj].xyz_mm
+        length = _dist(pi, pj)
+        bm = BeamMember(
+            id=bid,
+            name=name,
+            catalog_id=cat_id,
+            node_i=ni,
+            node_j=nj,
+            section_width_mm=prof.width_mm,
+            section_height_mm=prof.height_mm,
+            roll_deg=roll_deg,
+            length_mm=length,
+            assembly=assembly,
+            joint_i_id=ji,
+            joint_j_id=jj,
+            color=color,
+        )
+        beams.append(bm)
+
+        # Corresponding visual primitive aligned along X, Y, or Z
+        dx, dy, dz = pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]
+        mid = _mid(pi, pj)
+        sw = prof.width_mm
+        sh = prof.height_mm
+        if abs(dz) >= abs(dx) and abs(dz) >= abs(dy):
+            size = (sw, sh if roll_deg == 0 else sw, length)
+            if roll_deg == 90.0:
+                size = (sh, sw, length)
+        elif abs(dx) >= abs(dy):
+            # Along X: roll_deg=0 -> upright (sh along Z), roll_deg=90 -> flat (sh along Y)
+            size = (length, sw, sh) if roll_deg == 0 else (length, sh, sw)
+        else:
+            # Along Y: roll_deg=0 -> upright (sh along Z), roll_deg=90 -> flat (sh along X)
+            size = (sw, length, sh) if roll_deg == 0 else (sh, length, sw)
+
+        visual_parts.append(
+            VisualPart(
+                id=bid,
+                name=name,
+                category="extrusion",
+                assembly=assembly,
+                center_mm=mid,
+                size_mm=size,
+                color=color,
+                catalog_id=cat_id,
+            )
+        )
+        return bm
+
+    # Corner vertical posts
+    for pid, nb, nt, label in [
+        ("post-fl", "N_FL_B", "N_FL_T", "Front-left corner post"),
+        ("post-fr", "N_FR_B", "N_FR_T", "Front-right corner post"),
+        ("post-rl", "N_RL_B", "N_RL_T", "Rear-left corner post"),
+        ("post-rr", "N_RR_B", "N_RR_T", "Rear-right corner post"),
+        ("post-left-mid", "N_LM_B", "N_LM_T", "Left midpost"),
+        ("post-back-mid", "N_BM_B", "N_BM_T", "Back midpost"),
+        ("post-right-mid", "N_RM_B", "N_RM_T", "Right wall stiffener post"),
+    ]:
+        jb = add_joint(f"J_{pid}_B", corner_hw_id, nb, [pid], float(corner_hw_mult))
+        jt = add_joint(f"J_{pid}_T", corner_hw_id, nt, [pid], float(corner_hw_mult))
+        add_beam(pid, label, post_code, nb, nt, "frame", 0.0, jb, jt, "#8b98a6")
+
+    # Optional removable front centre mullion (for polycarb-6mm-mullion)
+    if variant.front_doors == "polycarb-6mm-mullion":
+        jm_b = add_joint("J_mullion_B", "CBR3030", "N_FM_B", ["post-front-mullion"], 1.0)
+        jm_t = add_joint("J_mullion_T", "CBR3030", "N_FM_T", ["post-front-mullion"], 1.0)
+        add_beam(
+            "post-front-mullion",
+            "Removable front centre mullion",
+            "AST03003004",
+            "N_FM_B",
+            "N_FM_T",
+            "frame",
+            0.0,
+            jm_b,
+            jm_t,
+            "#64748b",
+        )
+
+    # Bottom perimeter rails (continuous spans split at midposts; only real corner/T ends get joints)
+    for bid, ni, nj, label, j_end_i, j_end_j in [
+        ("rail-front-bot-l", "N_FL_B", "N_FM_B", "Front bottom rail (L)", True, False),
+        ("rail-front-bot-r", "N_FM_B", "N_FR_B", "Front bottom rail (R)", False, True),
+        ("rail-left-bot-f", "N_FL_B", "N_LM_B", "Left bottom rail (front)", True, False),
+        ("rail-left-bot-r", "N_LM_B", "N_RL_B", "Left bottom rail (rear)", False, True),
+        ("rail-back-bot-l", "N_RL_B", "N_BM_B", "Back bottom rail (left)", True, False),
+        ("rail-back-bot-r", "N_BM_B", "N_RR_B", "Back bottom rail (right)", False, True),
+        ("rail-right-bot-f", "N_FR_B", "N_RM_B", "Right bottom rail (front)", True, False),
+        ("rail-right-bot-r", "N_RM_B", "N_RR_B", "Right bottom rail (rear)", False, True),
+    ]:
+        hw = "CIB08T" if (variant.id == "v3-baseline" and "rear" in bid) else corner_hw_id
+        m_mult = 1.0 if hw == "CIB08T" else float(corner_hw_mult)
+        ji = add_joint(f"J_{bid}_I", hw, ni, [bid], m_mult) if j_end_i else None
+        jj = add_joint(f"J_{bid}_J", hw, nj, [bid], m_mult) if j_end_j else None
+        add_beam(bid, label, post_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
+
+    # Top perimeter rails (front header split at midpoint N_FM_T)
+    jf_l = add_joint("J_front_hdr_L", corner_hw_id, "N_FL_T", ["rail-front-top-l"], float(corner_hw_mult))
+    jf_r = add_joint("J_front_hdr_R", corner_hw_id, "N_FR_T", ["rail-front-top-r"], float(corner_hw_mult))
+    add_beam("rail-front-top-l", "Front top header (left half)", front_hdr_code, "N_FL_T", "N_FM_T", "frame", 0.0, jf_l, None, "#60a5fa")
+    add_beam("rail-front-top-r", "Front top header (right half)", front_hdr_code, "N_FM_T", "N_FR_T", "frame", 0.0, None, jf_r, "#60a5fa")
+
+    # Left top rail chain (passes through roof crossbar nodes & left midpost)
+    left_top_chain: list[tuple[str, float]] = [("N_FL_T", y_f), ("N_LM_T", y_left_mid), ("N_RL_T", y_b)]
+    seen_l = {"N_FL_T", "N_LM_T", "N_RL_T"}
+    for nl, _nm, _nr, ry in roof_bar_nodes:
+        if nl not in seen_l:
+            left_top_chain.append((nl, ry))
+            seen_l.add(nl)
+    left_top_chain.sort(key=lambda t: t[1])
+    for i in range(len(left_top_chain) - 1):
+        ni, _ = left_top_chain[i]
+        nj, _ = left_top_chain[i + 1]
+        bid = f"rail-left-top-{i}"
+        ji = add_joint(f"J_{bid}_I", corner_hw_id, ni, [bid], float(corner_hw_mult)) if i == 0 else None
+        jj = add_joint(f"J_{bid}_J", corner_hw_id, nj, [bid], float(corner_hw_mult)) if i == len(left_top_chain) - 2 else None
+        add_beam(bid, f"Left top header seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
+
+    # Right top rail chain
+    right_top_chain: list[tuple[str, float]] = [("N_FR_T", y_f), ("N_RM_T", D / 2.0), ("N_RR_T", y_b)]
+    seen_r = {"N_FR_T", "N_RM_T", "N_RR_T"}
+    for _nl, _nm, nr, ry in roof_bar_nodes:
+        if nr not in seen_r:
+            right_top_chain.append((nr, ry))
+            seen_r.add(nr)
+    right_top_chain.sort(key=lambda t: t[1])
+    for i in range(len(right_top_chain) - 1):
+        ni, _ = right_top_chain[i]
+        nj, _ = right_top_chain[i + 1]
+        bid = f"rail-right-top-{i}"
+        ji = add_joint(f"J_{bid}_I", corner_hw_id, ni, [bid], float(corner_hw_mult)) if i == 0 else None
+        jj = add_joint(f"J_{bid}_J", corner_hw_id, nj, [bid], float(corner_hw_mult)) if i == len(right_top_chain) - 2 else None
+        add_beam(bid, f"Right top rail seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
+
+    # Back top rail
+    jb_l = add_joint("J_back_hdr_L", corner_hw_id, "N_RL_T", ["rail-back-top-l"], float(corner_hw_mult))
+    jb_r = add_joint("J_back_hdr_R", corner_hw_id, "N_RR_T", ["rail-back-top-r"], float(corner_hw_mult))
+    add_beam("rail-back-top-l", "Back top rail (left)", side_hdr_code, "N_RL_T", "N_BM_T", "frame", 0.0, jb_l, None, "#94a3b8")
+    add_beam("rail-back-top-r", "Back top header (opening)", side_hdr_code, "N_BM_T", "N_RR_T", "frame", 0.0, None, jb_r, "#94a3b8")
+
+    # Roof crossbars (horizontal 60x30 flat if six-panel-bolted, else upright)
+    roof_roll = 90.0 if (roof_beam_code == "AST03006006" and variant.roof_style == "six-panel-bolted") else 0.0
+    for idx, (nl, nm, nr, ry) in enumerate(roof_bar_nodes):
+        # Connect crossbar left->mid->right; attach to left/right rail nodes if distinct
+        jbl = add_joint(f"J_rb{idx}_L", "CBR3030", nl, [f"roof-bar-{idx}-l"], 1.0)
+        jbr = add_joint(f"J_rb{idx}_R", "CBR3030", nr, [f"roof-bar-{idx}-r"], 1.0)
+        add_beam(f"roof-bar-{idx}-l", f"Roof crossbar {idx+1} (L)", roof_beam_code, nl, nm, "roof", roof_roll, jbl, None, "#7dd3fc")
+        add_beam(f"roof-bar-{idx}-r", f"Roof crossbar {idx+1} (R)", roof_beam_code, nm, nr, "roof", roof_roll, None, jbr, "#7dd3fc")
+
+    # Centre roof longitudinal dividers for 6-panel or 4-panel roof
+    if variant.roof_style in ("six-panel-bolted", "four-panel-clamped"):
+        centre_chain = [("N_FM_T", y_f)] + [(nm, ry) for (_nl, nm, _nr, ry) in roof_bar_nodes]
+        n_bm_roof = add_node("N_RB_BACK_M", W / 2.0, y_b, z_top, "free", "roof-back-mid")
+        # Link N_RB_BACK_M to back rail visually & structurally via a short beam to N_BM_T
+        add_beam("roof-back-tie", "Back roof mid tie", side_hdr_code, n_bm_roof, "N_BM_T", "roof", 0.0, None, None, "#7dd3fc")
+        centre_chain.append((n_bm_roof, y_b))
+        for i in range(len(centre_chain) - 1):
+            ni, _ = centre_chain[i]
+            nj, _ = centre_chain[i + 1]
+            jc_i = add_joint(f"J_rc{i}_I", "CBR3030", ni, [f"roof-centre-{i}"], 1.0)
+            jc_j = add_joint(f"J_rc{i}_J", "CBR3030", nj, [f"roof-centre-{i}"], 1.0)
+            add_beam(f"roof-centre-{i}", f"Roof centre support {i+1}", roof_beam_code, ni, nj, "roof", roof_roll, jc_i, jc_j, "#7dd3fc")
+
+    # ------------------------------------------------------------------
+    # 3. Fixed Wall Panels & Roof Panels
+    # ------------------------------------------------------------------
+    panels: list[PanelElement] = []
+    wall_cat = _wall_panel_code(variant)
+    wall_spec = PANELS[wall_cat]
+    wt = wall_spec.thickness_mm
+    shear = variant.include_shear_walls
+
+    def add_panel(
+        pid: str,
+        name: str,
+        cat_id: str,
+        center: tuple[float, float, float],
+        size: tuple[float, float, float],
+        normal: str,
+        assembly: str,
+        structural_shear: bool = False,
+        corner_nodes: list[str] | None = None,
+        color: str = "#c9a66b",
+        opacity: float = 0.92,
+        motion_group: str = "static",
+        category: str = "panel",
+    ) -> PanelElement:
+        spec = PANELS[cat_id]
+        pnl = PanelElement(
+            id=pid,
+            name=name,
+            catalog_id=cat_id,
+            center_mm=center,
+            size_mm=size,
+            normal_axis=normal,  # type: ignore[arg-type]
+            thickness_mm=spec.thickness_mm,
+            assembly=assembly,
+            structural_shear=structural_shear,
+            corner_node_ids=corner_nodes or [],
+            color=color,
+            opacity=opacity,
+            motion_group=motion_group,
+        )
+        panels.append(pnl)
+        visual_parts.append(
+            VisualPart(
+                id=pid,
+                name=name,
+                category=category,  # type: ignore[arg-type]
+                assembly=assembly,
+                center_mm=center,
+                size_mm=size,
+                color=color,
+                opacity=opacity,
+                motion_group=motion_group,
+                catalog_id=cat_id,
+            )
+        )
+        return pnl
+
+    # Right full wall (two bays: front-right and rear-right, always fixed)
+    add_panel(
+        "wall-right-front",
+        "Right fixed wall (front bay)",
+        wall_cat,
+        (x_r + half + wt / 2.0, D / 4.0, H / 2.0),
+        (wt, D / 2.0 + p, H + p),
+        "x",
+        "walls",
+        structural_shear=shear,
+        corner_nodes=["N_FR_B", "N_RM_B", "N_RM_T", "N_FR_T"],
+        color="#d4b483",
+    )
+    add_panel(
+        "wall-right-rear",
+        "Right fixed wall (rear bay, with air inlet)",
+        wall_cat,
+        (x_r + half + wt / 2.0, 3.0 * D / 4.0, H / 2.0),
+        (wt, D / 2.0 + p, H + p),
+        "x",
+        "walls",
+        structural_shear=shear,
+        corner_nodes=["N_RM_B", "N_RR_B", "N_RR_T", "N_RM_T"],
+        color="#d4b483",
+    )
+
+    # Left fixed front bay (Y = 0..D/2)
+    add_panel(
+        "wall-left-front",
+        "Left fixed wall (front half)",
+        wall_cat,
+        (x_l - half - wt / 2.0, y_left_mid / 2.0, H / 2.0),
+        (wt, y_left_mid + p, H + p),
+        "x",
+        "walls",
+        structural_shear=shear,
+        corner_nodes=["N_FL_B", "N_LM_B", "N_LM_T", "N_FL_T"],
+        color="#d4b483",
+    )
+
+    # Back fixed left bay (X = 0..x_back_mid, carries rear controller & STOP cradle)
+    add_panel(
+        "wall-back-left",
+        "Back fixed wall (controller & STOP mount)",
+        wall_cat,
+        (x_back_mid / 2.0, y_b + half + wt / 2.0, H / 2.0),
+        (x_back_mid + p, wt, H + p),
+        "y",
+        "walls",
+        structural_shear=shear,
+        corner_nodes=["N_RL_B", "N_BM_B", "N_BM_T", "N_RL_T"],
+        color="#d4b483",
+    )
+
+    # Roof panels according to roof_style
+    roof_z = z_top + half + wt / 2.0
+    if variant.roof_style == "six-panel-bolted":
+        nx, ny = 2, 3
+    elif variant.roof_style == "four-panel-clamped":
+        nx, ny = 2, 2
+    elif variant.roof_style == "three-panel-clamped":
+        nx, ny = 1, 3
+    else:  # two-panel-hinged
+        nx, ny = 1, 2
+
+    pw = (W + 2 * p - (nx - 1) * 2.0) / nx
+    pd = (D + 2 * p - (ny - 1) * 2.0) / ny
+    for ix in range(nx):
+        for iy in range(ny):
+            cx = -p + (ix + 0.5) * pw + ix * 2.0
+            cy = -p + (iy + 0.5) * pd + iy * 2.0
+            add_panel(
+                f"roof-panel-{ix}-{iy}",
+                f"Roof panel ({ix+1},{iy+1})",
+                wall_cat,
+                (cx, cy, roof_z),
+                (pw, pd, wt),
+                "z",
+                "roof",
+                structural_shear=(shear and ix == 0 and iy == 0),
+                corner_nodes=(["N_FL_T", "N_FR_T", "N_RR_T", "N_RL_T"] if (shear and ix == 0 and iy == 0) else []),
+                color="#c29b61",
+                opacity=0.82,
+                motion_group="roof-panels",
+            )
+
+    # ------------------------------------------------------------------
+    # 4. Doors (Front swinging + Left-rear & Back-right access)
+    # ------------------------------------------------------------------
+    doors: list[DoorMechanism] = []
+    hinge_cat = _hinge_code(variant)
+    front_glz_cat = _front_glazing_code(variant)
+    front_glz = PANELS[front_glz_cat]
+
+    # Front header clear height (upright 3060 drops front opening by 30 mm)
+    front_drop = 30.0 if front_hdr_code == "AST03006006" else 0.0
+    front_h = H - front_drop - 12.0
+    front_leaf_w = (W - (42.0 if variant.front_doors == "polycarb-6mm-mullion" else 14.0)) / 2.0
+
+    # Mass of one front door leaf (3030 aluminum perimeter frame + glazing + hardware)
+    door_frame_prof = PROFILES["AST03003004"]
+    front_frame_len_m = 2.0 * (front_leaf_w + front_h) / 1000.0
+    front_glz_area_m2 = max(0.05, (front_leaf_w - 60.0) * (front_h - 60.0) / 1e6)
+    front_leaf_mass = (
+        front_frame_len_m * door_frame_prof.mass_kg_per_m
+        + front_glz_area_m2 * (front_glz.thickness_mm / 1000.0) * front_glz.density_kg_per_m3
+        + 0.65  # corner plates + handle + glazing strip
+    )
+    hinge_zs = [80.0, front_h / 2.0, front_h - 80.0]
+
+    for side, x_pivot, x_center, sign, order in [
+        ("front-left", 0.0, front_leaf_w / 2.0 + 4.0, -1, 2),
+        ("front-right", W, W - front_leaf_w / 2.0 - 4.0, 1, 1),
+    ]:
+        mg = f"{side}-a"
+        glz_color = "#7dd3fc" if front_glz.material_kind == "glass" else "#a5f3fc"
+        add_panel(
+            f"{side}-glazing",
+            f"{side.replace('-', ' ').title()} glazing ({front_glz.name})",
+            front_glz_cat,
+            (x_center, y_f - 6.0, front_h / 2.0 + 6.0),
+            (front_leaf_w - 60.0, front_glz.thickness_mm, front_h - 60.0),
+            "y",
+            side,
+            color=glz_color,
+            opacity=0.38,
+            motion_group=mg,
+            category="glazing",
+        )
+        # Door perimeter rails visual parts (4 bars per leaf)
+        for seg, cx, cz, sx, sz in [
+            ("stile-hinge", x_pivot + (-sign * 19.0), front_h / 2.0 + 6.0, 30.0, front_h),
+            ("stile-meet", x_pivot + (-sign * (front_leaf_w - 11.0)), front_h / 2.0 + 6.0, 30.0, front_h),
+            ("rail-top", x_center, front_h - 9.0, front_leaf_w - 60.0, 30.0),
+            ("rail-bot", x_center, 21.0, front_leaf_w - 60.0, 30.0),
+        ]:
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-{seg}",
+                    name=f"{side} {seg}",
+                    category="extrusion",
+                    assembly=side,
+                    center_mm=(cx, y_f - 6.0, cz),
+                    size_mm=(sx, 30.0, sz),
+                    color="#cbd5e1",
+                    motion_group=mg,
+                    catalog_id="AST03003004",
+                )
+            )
+        doors.append(
+            DoorMechanism(
+                id=side,
+                name=f"{side.replace('-', ' ').title()} front door",
+                side=side,  # type: ignore[arg-type]
+                mechanism="swing",
+                hinge_pivot_mm=(x_pivot, y_f - 15.0, front_h / 2.0 + 6.0),
+                open_angle_deg=100.0,
+                swing_sign=sign,  # type: ignore[arg-type]
+                leaf_width_mm=front_leaf_w,
+                leaf_height_mm=front_h,
+                leaf_mass_kg=round(front_leaf_mass, 3),
+                hinge_count=3,
+                hinge_catalog_id=hinge_cat,
+                hinge_z_stations_mm=hinge_zs,
+                opening_order=0 if variant.front_doors == "polycarb-6mm-mullion" else order,
+                part_ids_primary=[f"{side}-glazing", f"{side}-stile-hinge", f"{side}-stile-meet", f"{side}-rail-top", f"{side}-rail-bot"],
+                hardware_parts_count=12,
+            )
+        )
+
+    # Left-rear & Back-right access openings
+    side_glz_cat = "PC-4MM"
+    side_glz = PANELS[side_glz_cat]
+    left_open_w = D - (y_left_mid + half)
+    back_open_w = dims.back_opening_width_mm
+
+    for side, open_w, is_left in [
+        ("left-rear", left_open_w, True),
+        ("back-right", back_open_w, False),
+    ]:
+        if variant.side_access == "bifold-printed-track":
+            leaf_h = H - 66.0  # overhead rail + steel adapter headroom
+            leaf_a_w = open_w / 2.0 - 20.0
+            leaf_b_w = open_w / 2.0 + 20.0
+            mass_a = (
+                2.0 * (leaf_a_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
+                + (leaf_a_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
+                + 0.9
+            )
+            mass_b = (
+                2.0 * (leaf_b_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
+                + (leaf_b_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
+                + 1.3  # includes steel carrier + roller + latch
+            )
+            if is_left:
+                pivot = (x_l - half, D, leaf_h / 2.0 + 3.0)
+                c_a = (x_l - half - 15.0, D - leaf_a_w / 2.0, leaf_h / 2.0 + 3.0)
+                c_b = (x_l - half - 15.0, D - leaf_a_w - leaf_b_w / 2.0, leaf_h / 2.0 + 3.0)
+                s_a = (30.0, leaf_a_w - 4.0, leaf_h)
+                s_b = (30.0, leaf_b_w - 4.0, leaf_h)
+                hdr_id = "rail-left-top-1" if len(left_top_chain) > 2 else "rail-left-top-0"
+                # Add printed PETG rail track bar visual
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-printed-track",
+                        name="Left-rear PETG bifold track + steel adapter",
+                        category="printed",
+                        assembly=side,
+                        center_mm=(x_l, D - open_w / 2.0, H - 18.0),
+                        size_mm=(46.0, open_w, 36.0),
+                        color="#f97316",
+                    )
+                )
+                # Add adapter joint
+                add_joint(
+                    f"J_{side}_adapter",
+                    "RAIL-ADAPTER-3030",
+                    "N_LM_T",
+                    [hdr_id],
+                    1.0,
+                    onsite_ops=["cut-steel-angle-carrier", "drill-tap-M4-adapter", "bevel-keeper-strips"],
+                )
+            else:
+                pivot = (W, y_b + half, leaf_h / 2.0 + 3.0)
+                c_a = (W - leaf_a_w / 2.0, y_b + half + 15.0, leaf_h / 2.0 + 3.0)
+                c_b = (W - leaf_a_w - leaf_b_w / 2.0, y_b + half + 15.0, leaf_h / 2.0 + 3.0)
+                s_a = (leaf_a_w - 4.0, 30.0, leaf_h)
+                s_b = (leaf_b_w - 4.0, 30.0, leaf_h)
+                hdr_id = "rail-back-top-r"
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-printed-track",
+                        name="Back-right PETG bifold track + steel adapter",
+                        category="printed",
+                        assembly=side,
+                        center_mm=(W - open_w / 2.0, y_b, H - 18.0),
+                        size_mm=(open_w, 46.0, 36.0),
+                        color="#f97316",
+                    )
+                )
+                add_joint(
+                    f"J_{side}_adapter",
+                    "RAIL-ADAPTER-3030",
+                    "N_BM_T",
+                    [hdr_id],
+                    1.0,
+                    onsite_ops=["cut-steel-angle-carrier", "drill-tap-M4-adapter", "bevel-keeper-strips"],
+                )
+
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-leaf-a",
+                    name=f"{side} bifold primary leaf",
+                    category="glazing",
+                    assembly=side,
+                    center_mm=c_a,
+                    size_mm=s_a,
+                    color="#67e8f9",
+                    opacity=0.48,
+                    motion_group=f"{side}-a",
+                    catalog_id=side_glz_cat,
+                )
+            )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-leaf-b",
+                    name=f"{side} bifold secondary leaf",
+                    category="glazing",
+                    assembly=side,
+                    center_mm=c_b,
+                    size_mm=s_b,
+                    color="#38bdf8",
+                    opacity=0.48,
+                    motion_group=f"{side}-b",
+                    catalog_id=side_glz_cat,
+                )
+            )
+            doors.append(
+                DoorMechanism(
+                    id=side,
+                    name=f"{side.replace('-', ' ').title()} bifold door",
+                    side=side,  # type: ignore[arg-type]
+                    mechanism="bifold-track",
+                    hinge_pivot_mm=pivot,
+                    open_angle_deg=88.0,
+                    swing_sign=1 if is_left else -1,
+                    leaf_width_mm=leaf_a_w,
+                    secondary_width_mm=leaf_b_w,
+                    leaf_height_mm=leaf_h,
+                    leaf_mass_kg=round(mass_a, 3),
+                    secondary_mass_kg=round(mass_b, 3),
+                    hinge_count=6,  # 3 frame + 3 interleaf
+                    hinge_catalog_id=hinge_cat,
+                    hinge_z_stations_mm=[80.0, leaf_h / 2.0, leaf_h - 80.0],
+                    part_ids_primary=[f"{side}-leaf-a"],
+                    part_ids_secondary=[f"{side}-leaf-b"],
+                    guide_header_member_id=hdr_id,
+                    guide_rail_eccentricity_mm=23.0,
+                    printed_parts_count=9,  # 5 track modules + 2 park stops + 2 latch pieces
+                    hardware_parts_count=142,
+                )
+            )
+        elif variant.side_access == "swing-doors":
+            leaf_h = H - 12.0
+            leaf_w = open_w - 8.0
+            mass_a = (
+                2.0 * (leaf_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
+                + (leaf_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
+                + 0.65
+            )
+            if is_left:
+                pivot = (x_l - half, y_left_mid + half, leaf_h / 2.0 + 6.0)
+                center = (x_l - half - 15.0, y_left_mid + half + leaf_w / 2.0 + 4.0, leaf_h / 2.0 + 6.0)
+                size = (30.0, leaf_w, leaf_h)
+            else:
+                pivot = (x_back_mid + half, y_b + half, leaf_h / 2.0 + 6.0)
+                center = (x_back_mid + half + leaf_w / 2.0 + 4.0, y_b + half + 15.0, leaf_h / 2.0 + 6.0)
+                size = (leaf_w, 30.0, leaf_h)
+
+            add_panel(
+                f"{side}-swing-leaf",
+                f"{side.replace('-', ' ').title()} simple swing door (PC 4mm)",
+                side_glz_cat,
+                center,
+                size,
+                "x" if is_left else "y",
+                side,
+                color="#34d399",
+                opacity=0.45,
+                motion_group=f"{side}-a",
+                category="glazing",
+            )
+            doors.append(
+                DoorMechanism(
+                    id=side,
+                    name=f"{side.replace('-', ' ').title()} swing door",
+                    side=side,  # type: ignore[arg-type]
+                    mechanism="swing",
+                    hinge_pivot_mm=pivot,
+                    open_angle_deg=110.0,
+                    swing_sign=-1 if is_left else 1,
+                    leaf_width_mm=leaf_w,
+                    leaf_height_mm=leaf_h,
+                    leaf_mass_kg=round(mass_a, 3),
+                    hinge_count=3,
+                    hinge_catalog_id=hinge_cat,
+                    hinge_z_stations_mm=[80.0, leaf_h / 2.0, leaf_h - 80.0],
+                    part_ids_primary=[f"{side}-swing-leaf"],
+                    hardware_parts_count=14,
+                )
+            )
+        else:  # lift-off-panels
+            panel_h = H + p
+            panel_w = open_w + p
+            mass_a = (panel_w * panel_h / 1e6) * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3 + 0.55
+            if is_left:
+                pivot = (x_l - half, y_left_mid + half + open_w / 2.0, H / 2.0)
+                center = (x_l - half - 4.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                size = (6.0, panel_w, panel_h)
+            else:
+                pivot = (x_back_mid + half + open_w / 2.0, y_b + half, H / 2.0)
+                center = (x_back_mid + half + open_w / 2.0, y_b + half + 4.0, H / 2.0)
+                size = (panel_w, 6.0, panel_h)
+
+            add_panel(
+                f"{side}-liftoff-panel",
+                f"{side.replace('-', ' ').title()} lift-off panel (quarter-turn latches)",
+                side_glz_cat,
+                center,
+                size,
+                "x" if is_left else "y",
+                side,
+                color="#a78bfa",
+                opacity=0.45,
+                motion_group=f"{side}-a",
+                category="glazing",
+            )
+            doors.append(
+                DoorMechanism(
+                    id=side,
+                    name=f"{side.replace('-', ' ').title()} lift-off panel",
+                    side=side,  # type: ignore[arg-type]
+                    mechanism="lift-off",
+                    hinge_pivot_mm=pivot,
+                    open_angle_deg=0.0,
+                    swing_sign=1,
+                    leaf_width_mm=panel_w,
+                    leaf_height_mm=panel_h,
+                    leaf_mass_kg=round(mass_a, 3),
+                    hinge_count=0,
+                    hinge_catalog_id=hinge_cat,
+                    part_ids_primary=[f"{side}-liftoff-panel"],
+                    hardware_parts_count=6,  # 4 quarter-turn latches + 2 handles
+                )
+            )
+
+    # ------------------------------------------------------------------
+    # 5. Machine & Hose Route Specification (incorporating PR #23 study)
+    # ------------------------------------------------------------------
+    visual_parts.append(
+        VisualPart(
+            id="ref-shapeoko-machine",
+            name="Shapeoko 5 Pro 4×4 provisional machine envelope",
+            category="reference",
+            assembly="references",
+            center_mm=(W / 2.0, D / 2.0, dims.machine_obstacle_height_mm / 2.0),
+            size_mm=(dims.machine_width_mm, dims.machine_depth_mm, dims.machine_obstacle_height_mm),
+            color="#475569",
+            opacity=0.18,
+            motion_group="reference",
+        )
+    )
+
+    # Roof underside clearance below internal roof support beams
+    roof_beam_h = PROFILES[roof_beam_code].width_mm if roof_roll == 90.0 else PROFILES[roof_beam_code].height_mm
+    roof_underside = z_top - roof_beam_h / 2.0
+    available_headroom = roof_underside - dims.machine_obstacle_height_mm
+
+    if variant.hose_system == "straight-placeholder":
+        susp_drop = 0.0
+        req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + 85.0
+        est_len = 2500.0
+    elif variant.hose_system == "overhead-boom":
+        susp_drop = 55.0  # boom arm + swivel bracket under crossbars
+        req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 25.0
+        est_len = 2950.0
+    else:  # xy-trolley
+        susp_drop = 85.0  # Y rails + X bridge + trolley saddle stack
+        req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 30.0
+        est_len = 3300.0
+
+    roof_entry = (W * 0.25, D * 0.5)
+    hose = HoseRouteSpec(
+        system=variant.hose_system,
+        roof_entry_xy_mm=roof_entry,
+        roof_underside_z_mm=roof_underside,
+        obstacle_top_z_mm=dims.machine_obstacle_height_mm,
+        available_headroom_mm=round(available_headroom, 1),
+        suspension_drop_mm=susp_drop,
+        hose_od_mm=dims.hose_od_mm,
+        min_bend_radius_mm=dims.hose_min_bend_radius_mm,
+        required_loop_height_mm=round(req_loop, 1),
+        estimated_total_length_mm=est_len,
+    )
+
+    # Visual roof hose bulkhead collar
+    visual_parts.append(
+        VisualPart(
+            id="hose-roof-bulkhead",
+            name="Roof vacuum hose bulkhead collar",
+            category="hose",
+            assembly="hose",
+            center_mm=(roof_entry[0], roof_entry[1], roof_z + 18.0),
+            size_mm=(dims.hose_od_mm + 24.0, dims.hose_od_mm + 24.0, 50.0),
+            shape="cylinder",
+            color="#38bdf8",
+            motion_group="hose",
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # 6. Total Mass & Center of Mass (closed state)
+    # ------------------------------------------------------------------
+    mass_items: list[tuple[float, tuple[float, float, float]]] = []
+    for bm in beams:
+        prof = PROFILES[bm.catalog_id]
+        m = (bm.length_mm / 1000.0) * prof.mass_kg_per_m
+        mass_items.append((m, _mid(nodes[bm.node_i].xyz_mm, nodes[bm.node_j].xyz_mm)))
+    for pnl in panels:
+        if pnl.assembly in ("front-left", "front-right", "left-rear", "back-right"):
+            continue  # door mass accounted via DoorMechanism below
+        spec = PANELS[pnl.catalog_id]
+        vol_m3 = (pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2]) / 1e9
+        mass_items.append((vol_m3 * spec.density_kg_per_m3, pnl.center_mm))
+    for d in doors:
+        mass_items.append((d.leaf_mass_kg + d.secondary_mass_kg, d.hinge_pivot_mm))
+    for j in joints:
+        j_spec = JOINTS[j.catalog_id]
+        mass_items.append((j_spec.mass_kg, nodes[j.node_id].xyz_mm))
+
+    total_mass = sum(m for m, _ in mass_items)
+    if total_mass > 0:
+        com = (
+            round(sum(m * p[0] for m, p in mass_items) / total_mass, 1),
+            round(sum(m * p[1] for m, p in mass_items) / total_mass, 1),
+            round(sum(m * p[2] for m, p in mass_items) / total_mass, 1),
+        )
+    else:
+        com = (W / 2.0, D / 2.0, H / 2.0)
+
+    # Deterministic content hash
+    rev = hashlib.sha256(variant.model_dump_json().encode()).hexdigest()[:12]
+
+    return DesignGraph(
+        revision=rev,
+        variant=variant,
+        nodes=list(nodes.values()),
+        beams=beams,
+        panels=panels,
+        joints=joints,
+        doors=doors,
+        visual_parts=visual_parts,
+        hose=hose,
+        total_mass_kg=round(total_mass, 2),
+        center_of_mass_mm=com,
+    )
