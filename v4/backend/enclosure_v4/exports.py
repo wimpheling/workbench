@@ -86,17 +86,20 @@ def export_cutlist_csv(ev: VariantEvaluation) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["kind", "id", "name", "catalog_id", "assembly", "dim_a_mm", "dim_b_mm", "thickness_mm"])
-    for bm in ev.design.beams:
+    for vp in ev.design.visual_parts:
+        if vp.category != "extrusion" or not vp.catalog_id:
+            continue
+        dims = sorted(vp.size_mm)
         w.writerow(
             [
                 "extrusion",
-                bm.id,
-                bm.name,
-                bm.catalog_id,
-                bm.assembly,
-                round(bm.length_mm, 1),
-                bm.section_width_mm,
-                bm.section_height_mm,
+                vp.id,
+                vp.name,
+                vp.catalog_id,
+                vp.assembly,
+                round(dims[2], 1),
+                round(dims[1], 1),
+                round(dims[0], 1),
             ]
         )
     for pnl in ev.design.panels:

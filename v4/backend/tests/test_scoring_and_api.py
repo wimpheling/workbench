@@ -35,11 +35,34 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
     assert rec.design.clearance.inlet_to_hose_ratio >= 2.0
     assert len(rec.bom.assembly_steps) >= 6
     assert len(summary.pareto_frontier_ids) >= 1
-    # Every preset must keep its roof hose bulkhead cleanly clear of all roof metal beams!
+    # Every preset must keep its roof hose bulkhead cleanly clear of all roof metal beams,
+    # and every top/bottom perimeter rail & roof crossbar must be ONE continuous full-length bar!
     for ev in summary.evaluations:
         assert ev.design.hose.bulkhead_beam_clearance_mm >= 20.0, (
             f"{ev.design.variant.id} hose bulkhead collides with roof beam!"
         )
+        vp_by_id = {vp.id: vp for vp in ev.design.visual_parts}
+        dims = ev.design.variant.dimensions
+        for rail_id, min_len in (
+            ("rail-front-top", dims.width_mm),
+            ("rail-back-top", dims.width_mm),
+            ("rail-left-top", dims.depth_mm),
+            ("rail-right-top", dims.depth_mm),
+            ("rail-front-bot", dims.width_mm),
+            ("rail-back-bot", dims.width_mm),
+            ("rail-left-bot", dims.depth_mm),
+            ("rail-right-bot", dims.depth_mm),
+            ("roof-bar-0", dims.width_mm),
+        ):
+            assert rail_id in vp_by_id, f"{ev.design.variant.id} missing continuous bar {rail_id}"
+            assert max(vp_by_id[rail_id].size_mm) >= min_len - 1e-6, (
+                f"{ev.design.variant.id} {rail_id} was segmented instead of full length!"
+            )
+        # Ensure no segmented top/bottom FEA rail pieces leaked into visual_parts
+        for vp in ev.design.visual_parts:
+            assert not vp.id.startswith(("rail-left-top-", "rail-right-top-", "rail-back-top-", "rail-front-top-")), (
+                f"Segmented rail {vp.id} leaked into visual_parts!"
+            )
 
 
 def test_ablation_study_identifies_shear_walls_as_top_racking_fix():

@@ -157,10 +157,15 @@ def build_bom(design: DesignGraph) -> BomReport:
     lines: list[BomLineItem] = []
     variant = design.variant
 
-    # 1. Extrusions (frame + door perimeter frames)
+    # 1. Extrusions (physical full-length frame & roof cut bars + door perimeter frames)
     ext_cuts: dict[str, list[float]] = defaultdict(list)
-    for bm in design.beams:
-        ext_cuts[bm.catalog_id].append(round(bm.length_mm, 1))
+    for vp in design.visual_parts:
+        if (
+            vp.category == "extrusion"
+            and vp.assembly in ("frame", "roof")
+            and vp.catalog_id in PROFILES
+        ):
+            ext_cuts[vp.catalog_id].append(round(max(vp.size_mm), 1))
     for d in design.doors:
         if d.mechanism == "lift-off-vhb":
             continue

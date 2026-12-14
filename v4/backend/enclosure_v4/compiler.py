@@ -222,6 +222,34 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
         return jid
 
+    def add_physical_extrusion(
+        bar_id: str,
+        name: str,
+        cat_id: str,
+        center_mm: tuple[float, float, float],
+        size_mm: tuple[float, float, float],
+        assembly: str = "frame",
+        color: str = "#9aa6b2",
+        explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None:
+        prof = PROFILES[cat_id]
+        length = max(size_mm)
+        visual_parts.append(
+            VisualPart(
+                id=bar_id,
+                name=name,
+                category="extrusion",
+                assembly=assembly,
+                center_mm=center_mm,
+                size_mm=size_mm,
+                color=color,
+                catalog_id=cat_id,
+                mass_kg=round((length / 1000.0) * prof.mass_kg_per_m, 2),
+                provenance=prof.provenance,
+                explode_dir=explode_dir,
+            )
+        )
+
     def add_beam(
         bid: str,
         name: str,
@@ -234,6 +262,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         jj: str | None = None,
         color: str = "#9aa6b2",
         explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        emit_visual: bool = True,
     ) -> BeamMember:
         prof = PROFILES[cat_id]
         pi = nodes[ni].xyz_mm
@@ -256,47 +285,66 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
         beams.append(bm)
 
-        dx, dy, dz = pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]
-        mid = _mid(pi, pj)
-        sw = prof.width_mm
-        sh = prof.height_mm
-        if abs(dz) >= abs(dx) and abs(dz) >= abs(dy):
-            size = (sh, sw, length) if roll_deg == 90.0 else (sw, sh, length)
-        elif abs(dx) >= abs(dy):
-            size = (length, sw, sh) if roll_deg == 0 else (length, sh, sw)
-        else:
-            size = (sw, length, sh) if roll_deg == 0 else (sh, length, sw)
-
-        visual_parts.append(
-            VisualPart(
-                id=bid,
-                name=name,
-                category="extrusion",
-                assembly=assembly,
-                center_mm=mid,
-                size_mm=size,
-                color=color,
-                catalog_id=cat_id,
-                mass_kg=round((length / 1000.0) * prof.mass_kg_per_m, 2),
-                provenance=prof.provenance,
-                explode_dir=explode_dir,
-            )
-        )
+        if emit_visual:
+            dx, dy, dz = pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]
+            mid = _mid(pi, pj)
+            sw = prof.width_mm
+            sh = prof.height_mm
+            if abs(dz) >= abs(dx) and abs(dz) >= abs(dy):
+                size = (sh, sw, length) if roll_deg == 90.0 else (sw, sh, length)
+            elif abs(dx) >= abs(dy):
+                size = (length, sw, sh) if roll_deg == 0 else (length, sh, sw)
+            else:
+                size = (sw, length, sh) if roll_deg == 0 else (sh, length, sw)
+            add_physical_extrusion(bid, name, cat_id, mid, size, assembly, color, explode_dir)
         return bm
 
-    # Corner & intermediate vertical posts
-    for pid, nb, nt, label in [
-        ("post-fl", "N_FL_B", "N_FL_T", "Front-left corner post"),
-        ("post-fr", "N_FR_B", "N_FR_T", "Front-right corner post"),
-        ("post-rl", "N_RL_B", "N_RL_T", "Rear-left corner post"),
-        ("post-rr", "N_RR_B", "N_RR_T", "Rear-right corner post"),
-        ("post-left-mid", "N_LM_B", "N_LM_T", "Left midpost"),
-        ("post-back-mid", "N_BM_B", "N_BM_T", "Back midpost"),
-        ("post-right-mid", "N_RM_B", "N_RM_T", "Right wall stiffener post"),
+    # Section dimensions for exact flush-top / clean butt-joint physical cut bars
+    post_prof = PROFILES[post_code]
+    front_hdr_prof = PROFILES[front_hdr_code]
+    side_hdr_prof = PROFILES[side_hdr_code]
+    roof_prof = PROFILES[roof_beam_code]
+
+    z_frame_top_outer = z_top + half  # H + p (flat roof bearing plane)
+    z_frame_bot_inner = 0.0  # top face of bottom rails (= enclosure clear floor plane)
+    front_hdr_z_top = z_frame_top_outer
+    front_hdr_h = front_hdr_prof.height_mm
+    front_hdr_z_bot = front_hdr_z_top - front_hdr_h
+    side_hdr_h = side_hdr_prof.height_mm
+    side_hdr_z_bot = z_frame_top_outer - side_hdr_h
+    bot_rail_h = post_prof.height_mm
+    bot_rail_z_center = z_frame_bot_inner - bot_rail_h / 2.0
+
+    # Corner & intermediate vertical posts (physically butt cleanly between bottom & top rails)
+    for pid, nb, nt, label, is_front_post in [
+        ("post-fl", "N_FL_B", "N_FL_T", "Front-left corner post", True),
+        ("post-fr", "N_FR_B", "N_FR_T", "Front-right corner post", True),
+        ("post-rl", "N_RL_B", "N_RL_T", "Rear-left corner post", False),
+        ("post-rr", "N_RR_B", "N_RR_T", "Rear-right corner post", False),
+        ("post-left-mid", "N_LM_B", "N_LM_T", "Left midpost", False),
+        ("post-back-mid", "N_BM_B", "N_BM_T", "Back midpost", False),
+        ("post-right-mid", "N_RM_B", "N_RM_T", "Right wall stiffener post", False),
     ]:
         jb = add_joint(f"J_{pid}_B", corner_hw_id, nb, [pid], float(corner_hw_mult))
         jt = add_joint(f"J_{pid}_T", corner_hw_id, nt, [pid], float(corner_hw_mult))
-        add_beam(pid, label, post_code, nb, nt, "frame", 0.0, jb, jt, "#8b98a6")
+        add_beam(pid, label, post_code, nb, nt, "frame", 0.0, jb, jt, "#8b98a6", emit_visual=False)
+        px, py, _ = nodes[nb].xyz_mm
+        post_z_top = front_hdr_z_bot if is_front_post else side_hdr_z_bot
+        post_len = max(100.0, post_z_top - z_frame_bot_inner)
+        post_xy = (
+            (post_prof.height_mm, post_prof.width_mm)
+            if pid == "post-back-mid"
+            else (post_prof.width_mm, post_prof.height_mm)
+        )
+        add_physical_extrusion(
+            pid,
+            label,
+            post_code,
+            (px, py, z_frame_bot_inner + post_len / 2.0),
+            (post_xy[0], post_xy[1], post_len),
+            "frame",
+            "#8b98a6",
+        )
 
     # Optional removable front centre mullion (for polycarb-6mm-mullion)
     if variant.front_doors == "polycarb-6mm-mullion":
@@ -314,32 +362,92 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             jm_t,
             "#64748b",
             explode_dir=(0.0, -160.0, 0.0),
+            emit_visual=False,
+        )
+        mullion_len = max(100.0, front_hdr_z_bot - z_frame_bot_inner)
+        add_physical_extrusion(
+            "post-front-mullion",
+            "Removable front centre mullion",
+            "AST03003004",
+            (x_front_mid, y_f, z_frame_bot_inner + mullion_len / 2.0),
+            (30.0, 30.0, mullion_len),
+            "frame",
+            "#64748b",
+            explode_dir=(0.0, -160.0, 0.0),
         )
 
-    # Bottom perimeter rails
+    # Bottom perimeter rails: 4 single full-length continuous bars (FEA split at midpost nodes only)
     for bid, ni, nj, label, j_end_i, j_end_j in [
-        ("rail-front-bot-l", "N_FL_B", "N_FM_B", "Front bottom rail (L)", True, False),
-        ("rail-front-bot-r", "N_FM_B", "N_FR_B", "Front bottom rail (R)", False, True),
-        ("rail-left-bot-f", "N_FL_B", "N_LM_B", "Left bottom rail (front)", True, False),
-        ("rail-left-bot-r", "N_LM_B", "N_RL_B", "Left bottom rail (rear)", False, True),
-        ("rail-back-bot-l", "N_RL_B", "N_BM_B", "Back bottom rail (left)", True, False),
-        ("rail-back-bot-r", "N_BM_B", "N_RR_B", "Back bottom rail (right)", False, True),
-        ("rail-right-bot-f", "N_FR_B", "N_RM_B", "Right bottom rail (front)", True, False),
-        ("rail-right-bot-r", "N_RM_B", "N_RR_B", "Right bottom rail (rear)", False, True),
+        ("rail-front-bot-l", "N_FL_B", "N_FM_B", "Front bottom rail FEA (L)", True, False),
+        ("rail-front-bot-r", "N_FM_B", "N_FR_B", "Front bottom rail FEA (R)", False, True),
+        ("rail-left-bot-f", "N_FL_B", "N_LM_B", "Left bottom rail FEA (front)", True, False),
+        ("rail-left-bot-r", "N_LM_B", "N_RL_B", "Left bottom rail FEA (rear)", False, True),
+        ("rail-back-bot-l", "N_RL_B", "N_BM_B", "Back bottom rail FEA (left)", True, False),
+        ("rail-back-bot-r", "N_BM_B", "N_RR_B", "Back bottom rail FEA (right)", False, True),
+        ("rail-right-bot-f", "N_FR_B", "N_RM_B", "Right bottom rail FEA (front)", True, False),
+        ("rail-right-bot-r", "N_RM_B", "N_RR_B", "Right bottom rail FEA (rear)", False, True),
     ]:
         hw = "CIB08T" if (variant.id == "v3-baseline" and "rear" in bid) else corner_hw_id
         m_mult = 1.0 if hw == "CIB08T" else float(corner_hw_mult)
         ji = add_joint(f"J_{bid}_I", hw, ni, [bid], m_mult) if j_end_i else None
         jj = add_joint(f"J_{bid}_J", hw, nj, [bid], m_mult) if j_end_j else None
-        add_beam(bid, label, post_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
+        add_beam(bid, label, post_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8", emit_visual=False)
 
-    # Top perimeter rails
+    add_physical_extrusion(
+        "rail-front-bot",
+        "Front bottom rail (full length)",
+        post_code,
+        (W / 2.0, y_f, bot_rail_z_center),
+        (W + 2.0 * p, post_prof.width_mm, bot_rail_h),
+        "frame",
+        "#94a3b8",
+    )
+    add_physical_extrusion(
+        "rail-back-bot",
+        "Back bottom rail (full length)",
+        post_code,
+        (W / 2.0, y_b, bot_rail_z_center),
+        (W + 2.0 * p, post_prof.width_mm, bot_rail_h),
+        "frame",
+        "#94a3b8",
+    )
+    add_physical_extrusion(
+        "rail-left-bot",
+        "Left bottom rail (full length)",
+        post_code,
+        (x_l, D / 2.0, bot_rail_z_center),
+        (post_prof.width_mm, D, bot_rail_h),
+        "frame",
+        "#94a3b8",
+    )
+    add_physical_extrusion(
+        "rail-right-bot",
+        "Right bottom rail (full length)",
+        post_code,
+        (x_r, D / 2.0, bot_rail_z_center),
+        (post_prof.width_mm, D, bot_rail_h),
+        "frame",
+        "#94a3b8",
+    )
+
+    # Top perimeter rails: 4 single full-length continuous bars, flush at roof bearing plane!
+    # FEA beams remain subdivided at intermediate nodes (N_FM_T, midposts, roof crossbars)
+    # with rigid internal continuity (joint=None) so the solver models 1 continuous bar accurately.
     jf_l = add_joint("J_front_hdr_L", corner_hw_id, "N_FL_T", ["rail-front-top-l"], float(corner_hw_mult))
     jf_r = add_joint("J_front_hdr_R", corner_hw_id, "N_FR_T", ["rail-front-top-r"], float(corner_hw_mult))
-    add_beam("rail-front-top-l", "Front top header (left half)", front_hdr_code, "N_FL_T", "N_FM_T", "frame", 0.0, jf_l, None, "#60a5fa")
-    add_beam("rail-front-top-r", "Front top header (right half)", front_hdr_code, "N_FM_T", "N_FR_T", "frame", 0.0, None, jf_r, "#60a5fa")
+    add_beam("rail-front-top-l", "Front top header FEA (L)", front_hdr_code, "N_FL_T", "N_FM_T", "frame", 0.0, jf_l, None, "#60a5fa", emit_visual=False)
+    add_beam("rail-front-top-r", "Front top header FEA (R)", front_hdr_code, "N_FM_T", "N_FR_T", "frame", 0.0, None, jf_r, "#60a5fa", emit_visual=False)
+    add_physical_extrusion(
+        "rail-front-top",
+        f"Front top header (full length {W + 2.0 * p:.0f} mm)",
+        front_hdr_code,
+        (W / 2.0, y_f, front_hdr_z_top - front_hdr_h / 2.0),
+        (W + 2.0 * p, front_hdr_prof.width_mm, front_hdr_h),
+        "frame",
+        "#60a5fa",
+    )
 
-    # Left top rail chain
+    # Left top rail (1 continuous full-length bar butt-jointed between front & back headers)
     left_top_chain: list[tuple[str, float]] = [("N_FL_T", y_f), ("N_LM_T", y_left_mid), ("N_RL_T", y_b)]
     seen_l = {"N_FL_T", "N_LM_T", "N_RL_T"}
     for nl, _nm, _nr, ry in roof_bar_nodes:
@@ -353,9 +461,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         bid = f"rail-left-top-{i}"
         ji = add_joint(f"J_{bid}_I", corner_hw_id, ni, [bid], float(corner_hw_mult)) if i == 0 else None
         jj = add_joint(f"J_{bid}_J", corner_hw_id, nj, [bid], float(corner_hw_mult)) if i == len(left_top_chain) - 2 else None
-        add_beam(bid, f"Left top header seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
+        add_beam(bid, f"Left top rail FEA seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8", emit_visual=False)
+    add_physical_extrusion(
+        "rail-left-top",
+        f"Left top header (full length {D:.0f} mm)",
+        side_hdr_code,
+        (x_l, D / 2.0, z_frame_top_outer - side_hdr_h / 2.0),
+        (side_hdr_prof.width_mm, D, side_hdr_h),
+        "frame",
+        "#94a3b8",
+    )
 
-    # Right top rail chain
+    # Right top rail (1 continuous full-length bar butt-jointed between front & back headers)
     right_top_chain: list[tuple[str, float]] = [("N_FR_T", y_f), ("N_RM_T", y_left_mid), ("N_RR_T", y_b)]
     seen_r = {"N_FR_T", "N_RM_T", "N_RR_T"}
     for _nl, _nm, nr, ry in roof_bar_nodes:
@@ -369,34 +486,86 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         bid = f"rail-right-top-{i}"
         ji = add_joint(f"J_{bid}_I", corner_hw_id, ni, [bid], float(corner_hw_mult)) if i == 0 else None
         jj = add_joint(f"J_{bid}_J", corner_hw_id, nj, [bid], float(corner_hw_mult)) if i == len(right_top_chain) - 2 else None
-        add_beam(bid, f"Right top rail seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
+        add_beam(bid, f"Right top rail FEA seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8", emit_visual=False)
+    add_physical_extrusion(
+        "rail-right-top",
+        f"Right top rail (full length {D:.0f} mm)",
+        side_hdr_code,
+        (x_r, D / 2.0, z_frame_top_outer - side_hdr_h / 2.0),
+        (side_hdr_prof.width_mm, D, side_hdr_h),
+        "frame",
+        "#94a3b8",
+    )
 
-    # Back top rail
-    jb_l = add_joint("J_back_hdr_L", corner_hw_id, "N_RL_T", ["rail-back-top-l"], float(corner_hw_mult))
-    jb_r = add_joint("J_back_hdr_R", corner_hw_id, "N_RR_T", ["rail-back-top-r"], float(corner_hw_mult))
-    add_beam("rail-back-top-l", "Back top rail (left)", side_hdr_code, "N_RL_T", "N_BM_T", "frame", 0.0, jb_l, None, "#94a3b8")
-    add_beam("rail-back-top-r", "Back top header (opening)", side_hdr_code, "N_BM_T", "N_RR_T", "frame", 0.0, None, jb_r, "#94a3b8")
+    # Back top rail (1 continuous full-length bar; includes centre roof node if 4/6-panel roof)
+    back_top_chain: list[tuple[str, float]] = [("N_RL_T", x_l), ("N_BM_T", x_back_mid), ("N_RR_T", x_r)]
+    n_bm_roof: str | None = None
+    if variant.roof_style in ("six-panel-bolted", "four-panel-clamped"):
+        if abs(W / 2.0 - x_back_mid) <= 20.0:
+            n_bm_roof = "N_BM_T"
+        else:
+            n_bm_roof = add_node("N_RB_BACK_M", W / 2.0, y_b, z_top, "free", "roof-back-mid")
+            back_top_chain.append((n_bm_roof, W / 2.0))
+    back_top_chain.sort(key=lambda t: t[1])
+    for i in range(len(back_top_chain) - 1):
+        ni, _ = back_top_chain[i]
+        nj, _ = back_top_chain[i + 1]
+        bid = f"rail-back-top-{i}"
+        ji = add_joint(f"J_{bid}_I", corner_hw_id, ni, [bid], float(corner_hw_mult)) if i == 0 else None
+        jj = add_joint(f"J_{bid}_J", corner_hw_id, nj, [bid], float(corner_hw_mult)) if i == len(back_top_chain) - 2 else None
+        add_beam(bid, f"Back top rail FEA seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8", emit_visual=False)
+    add_physical_extrusion(
+        "rail-back-top",
+        f"Back top header (full length {W + 2.0 * p:.0f} mm)",
+        side_hdr_code,
+        (W / 2.0, y_b, z_frame_top_outer - side_hdr_h / 2.0),
+        (W + 2.0 * p, side_hdr_prof.width_mm, side_hdr_h),
+        "frame",
+        "#94a3b8",
+    )
 
-    # Roof crossbars
+    # Roof crossbars (1 continuous full-length bar per crossbar, flush at roof bearing plane!)
     roof_roll = 90.0 if (roof_beam_code == "AST03006006" and variant.roof_style == "six-panel-bolted") else 0.0
-    for idx, (nl, nm, nr, _ry) in enumerate(roof_bar_nodes):
+    roof_bar_y_w = roof_prof.height_mm if roof_roll == 90.0 else roof_prof.width_mm
+    roof_bar_z_h = roof_prof.width_mm if roof_roll == 90.0 else roof_prof.height_mm
+    for idx, (nl, nm, nr, ry) in enumerate(roof_bar_nodes):
         jbl = add_joint(f"J_rb{idx}_L", "CBR3030", nl, [f"roof-bar-{idx}-l"], 1.0)
         jbr = add_joint(f"J_rb{idx}_R", "CBR3030", nr, [f"roof-bar-{idx}-r"], 1.0)
-        add_beam(f"roof-bar-{idx}-l", f"Roof crossbar {idx+1} (L)", roof_beam_code, nl, nm, "roof", roof_roll, jbl, None, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
-        add_beam(f"roof-bar-{idx}-r", f"Roof crossbar {idx+1} (R)", roof_beam_code, nm, nr, "roof", roof_roll, None, jbr, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
+        add_beam(f"roof-bar-{idx}-l", f"Roof crossbar {idx+1} FEA (L)", roof_beam_code, nl, nm, "roof", roof_roll, jbl, None, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0), emit_visual=False)
+        add_beam(f"roof-bar-{idx}-r", f"Roof crossbar {idx+1} FEA (R)", roof_beam_code, nm, nr, "roof", roof_roll, None, jbr, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0), emit_visual=False)
+        add_physical_extrusion(
+            f"roof-bar-{idx}",
+            f"Roof crossbar {idx+1} (full length {W:.0f} mm)",
+            roof_beam_code,
+            (W / 2.0, ry, z_frame_top_outer - roof_bar_z_h / 2.0),
+            (W, roof_bar_y_w, roof_bar_z_h),
+            "roof",
+            "#7dd3fc",
+            explode_dir=(0.0, 0.0, 110.0),
+        )
 
-    # Centre roof longitudinal dividers for 6-panel or 4-panel roof
-    if variant.roof_style in ("six-panel-bolted", "four-panel-clamped"):
-        centre_chain = [("N_FM_T", y_f)] + [(nm, ry) for (_nl, nm, _nr, ry) in roof_bar_nodes]
-        n_bm_roof = add_node("N_RB_BACK_M", W / 2.0, y_b, z_top, "free", "roof-back-mid")
-        add_beam("roof-back-tie", "Back roof mid tie", side_hdr_code, n_bm_roof, "N_BM_T", "roof", 0.0, None, None, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
-        centre_chain.append((n_bm_roof, y_b))
+    # Centre roof longitudinal dividers for 6-panel or 4-panel roof (cleanly cut between crossbars)
+    if variant.roof_style in ("six-panel-bolted", "four-panel-clamped") and n_bm_roof is not None:
+        centre_chain = [("N_FM_T", y_f)] + [(nm, ry) for (_nl, nm, _nr, ry) in roof_bar_nodes] + [(n_bm_roof, y_b)]
         for i in range(len(centre_chain) - 1):
-            ni, _ = centre_chain[i]
-            nj, _ = centre_chain[i + 1]
+            ni, yi = centre_chain[i]
+            nj, yj = centre_chain[i + 1]
             jc_i = add_joint(f"J_rc{i}_I", "CBR3030", ni, [f"roof-centre-{i}"], 1.0)
             jc_j = add_joint(f"J_rc{i}_J", "CBR3030", nj, [f"roof-centre-{i}"], 1.0)
-            add_beam(f"roof-centre-{i}", f"Roof centre support {i+1}", roof_beam_code, ni, nj, "roof", roof_roll, jc_i, jc_j, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0))
+            add_beam(f"roof-centre-{i}", f"Roof centre support {i+1}", roof_beam_code, ni, nj, "roof", roof_roll, jc_i, jc_j, "#7dd3fc", explode_dir=(0.0, 0.0, 110.0), emit_visual=False)
+            y_start = 0.0 if i == 0 else yi + roof_bar_y_w / 2.0
+            y_end = D if i == len(centre_chain) - 2 else yj - roof_bar_y_w / 2.0
+            seg_len = max(40.0, y_end - y_start)
+            add_physical_extrusion(
+                f"roof-centre-{i}",
+                f"Roof centre divider {i+1} ({seg_len:.0f} mm)",
+                roof_beam_code,
+                (W / 2.0, (y_start + y_end) / 2.0, z_frame_top_outer - roof_bar_z_h / 2.0),
+                (roof_bar_y_w, seg_len, roof_bar_z_h),
+                "roof",
+                "#7dd3fc",
+                explode_dir=(0.0, 0.0, 110.0),
+            )
 
     # Visual corner brackets / steel L-gusset plates at the 8 primary frame corners
     corner_hw_spec = JOINTS[corner_hw_id]
@@ -1645,7 +1814,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     )
 
     roof_beam_h = PROFILES[roof_beam_code].width_mm if roof_roll == 90.0 else PROFILES[roof_beam_code].height_mm
-    roof_underside = z_top - roof_beam_h / 2.0
+    roof_underside = z_frame_top_outer - roof_beam_h
     available_headroom = roof_underside - dims.machine_obstacle_height_mm
 
     if variant.hose_system == "straight-placeholder":
