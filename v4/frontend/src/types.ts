@@ -161,6 +161,8 @@ export interface GeometryClearanceReport {
   hose_cross_section_mm2: number;
   inlet_to_hose_ratio: number;
   right_wall_no_service_items: boolean;
+  collision_pair_count?: number;
+  collision_pairs?: string[];
   notes: string[];
 }
 

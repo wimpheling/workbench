@@ -296,6 +296,8 @@ class GeometryClearanceReport(BaseModel):
     hose_cross_section_mm2: float
     inlet_to_hose_ratio: float
     right_wall_no_service_items: bool
+    collision_pair_count: int = 0
+    collision_pairs: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
 

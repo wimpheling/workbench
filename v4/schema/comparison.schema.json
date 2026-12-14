@@ -981,6 +981,18 @@
           "title": "Right Wall No Service Items",
           "type": "boolean"
         },
+        "collision_pair_count": {
+          "default": 0,
+          "title": "Collision Pair Count",
+          "type": "integer"
+        },
+        "collision_pairs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Collision Pairs",
+          "type": "array"
+        },
         "notes": {
           "items": {
             "type": "string"

@@ -663,6 +663,16 @@ def evaluate_invariants(
         f"Front loading width margin +{clr.loading_margin_width_mm:.0f} mm over {dims.workpiece_width_mm:.0f} mm sheet.",
     )
     check(
+        "GEO-04", "geometry", "hard",
+        "Zero 3D physical part collisions (>0.5 mm AABB overlap)",
+        float(clr.collision_pair_count), 0.0, "pairs", "<=", "verified-spec",
+        (
+            "All physical extrusions, panels, doors, tracks, and joinery clear cleanly (0 colliding pairs)."
+            if clr.collision_pair_count == 0
+            else f"{clr.collision_pair_count} colliding pairs: {', '.join(clr.collision_pairs[:3])}."
+        ),
+    )
+    check(
         "AIR-01", "airflow", "hard",
         "Passive right-wall baffled inlet area ratio (>= 2× hose bore)",
         clr.inlet_to_hose_ratio, 2.0, "×hose", ">=", "datasheet-estimate",

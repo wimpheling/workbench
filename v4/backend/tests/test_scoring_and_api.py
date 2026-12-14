@@ -63,6 +63,10 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
             assert not vp.id.startswith(("rail-left-top-", "rail-right-top-", "rail-back-top-", "rail-front-top-")), (
                 f"Segmented rail {vp.id} leaked into visual_parts!"
             )
+        # Ensure ZERO 3D physical AABB collisions (>0.5 mm overlap) across all parts in every preset!
+        assert ev.design.clearance.collision_pair_count == 0, (
+            f"{ev.design.variant.id} has collisions: {ev.design.clearance.collision_pairs}"
+        )
 
 
 def test_ablation_study_identifies_shear_walls_as_top_racking_fix():

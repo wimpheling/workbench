@@ -315,7 +315,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     bot_rail_h = post_prof.height_mm
     bot_rail_z_center = z_frame_bot_inner - bot_rail_h / 2.0
 
-    # Corner & intermediate vertical posts (physically butt cleanly between bottom & top rails)
+    # Corner & intermediate vertical posts (physically butt cleanly between bottom & top rails,
+    # with outer faces 100% flush inside the frame envelope [-p, W+p] x [-p, D+p])
     for pid, nb, nt, label, is_front_post in [
         ("post-fl", "N_FL_B", "N_FL_T", "Front-left corner post", True),
         ("post-fr", "N_FR_B", "N_FR_T", "Front-right corner post", True),
@@ -331,16 +332,23 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         px, py, _ = nodes[nb].xyz_mm
         post_z_top = front_hdr_z_bot if is_front_post else side_hdr_z_bot
         post_len = max(100.0, post_z_top - z_frame_bot_inner)
-        post_xy = (
-            (post_prof.height_mm, post_prof.width_mm)
-            if pid == "post-back-mid"
-            else (post_prof.width_mm, post_prof.height_mm)
-        )
+        if pid in ("post-fl", "post-fr"):
+            post_xy = (post_prof.width_mm, post_prof.height_mm)
+            py_vis = -p + post_prof.height_mm / 2.0
+        elif pid in ("post-rl", "post-rr"):
+            post_xy = (post_prof.width_mm, post_prof.height_mm)
+            py_vis = D + p - post_prof.height_mm / 2.0
+        elif pid == "post-back-mid":
+            post_xy = (post_prof.height_mm, post_prof.width_mm)
+            py_vis = py
+        else:
+            post_xy = (post_prof.width_mm, post_prof.height_mm)
+            py_vis = py
         add_physical_extrusion(
             pid,
             label,
             post_code,
-            (px, py, z_frame_bot_inner + post_len / 2.0),
+            (px, py_vis, z_frame_bot_inner + post_len / 2.0),
             (post_xy[0], post_xy[1], post_len),
             "frame",
             "#8b98a6",
@@ -568,28 +576,43 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             )
 
     # Visual corner brackets / steel L-gusset plates at the 8 primary frame corners
+    # Seated flush inside the clear corner pockets (0.0 mm extrusion overlap!)
     corner_hw_spec = JOINTS[corner_hw_id]
     gusset_color = "#f59e0b" if corner_hw_id == "CJP3030L" else "#cbd5e1"
-    gusset_sz = (88.0, 88.0, 5.0) if corner_hw_id == "CJP3030L" else (34.0, 34.0, 34.0)
-    for cname, (cx, cy, cz), sx_s, sy_s, sz_s in [
-        ("FL-T", (x_l, y_f, z_top), 1, 1, -1),
-        ("FR-T", (x_r, y_f, z_top), -1, 1, -1),
-        ("RL-T", (x_l, y_b, z_top), 1, -1, -1),
-        ("RR-T", (x_r, y_b, z_top), -1, -1, -1),
-        ("FL-B", (x_l, y_f, z_bot), 1, 1, 1),
-        ("FR-B", (x_r, y_f, z_bot), -1, 1, 1),
-        ("RL-B", (x_l, y_b, z_bot), 1, -1, 1),
-        ("RR-B", (x_r, y_b, z_bot), -1, -1, 1),
+    v_gusset_span = 68.0 if corner_hw_id == "CJP3030L" else 34.0
+    v_gusset_t = 6.0
+    post_y_front_inner = -p + post_prof.height_mm
+    post_y_rear_inner = D + p - post_prof.height_mm
+    for cname, sx_s, sy_s, sz_s in [
+        ("FL-T", 1, 1, -1),
+        ("FR-T", -1, 1, -1),
+        ("RL-T", 1, -1, -1),
+        ("RR-T", -1, -1, -1),
+        ("FL-B", 1, 1, 1),
+        ("FR-B", -1, 1, 1),
+        ("RL-B", 1, -1, 1),
+        ("RR-B", -1, -1, 1),
     ]:
-        # Vertical plane gusset/bracket
+        gx = (v_gusset_t / 2.0 + 1.0) if sx_s == 1 else (W - v_gusset_t / 2.0 - 1.0)
+        gy = (
+            (post_y_front_inner + v_gusset_span / 2.0 + 2.0)
+            if sy_s == 1
+            else (post_y_rear_inner - v_gusset_span / 2.0 - 2.0)
+        )
+        gz = (
+            (side_hdr_z_bot - v_gusset_span / 2.0 - 8.0)
+            if sz_s == -1
+            else (z_frame_bot_inner + v_gusset_span / 2.0 + 2.0)
+        )
+        # Vertical inner-face corner L-gusset / bracket
         visual_parts.append(
             VisualPart(
                 id=f"hw-corner-{cname.lower()}",
                 name=f"{corner_hw_spec.name} ({cname})",
                 category="hardware",
                 assembly="joinery",
-                center_mm=(cx + sx_s * 34.0, cy + sy_s * (half + 3.0), cz + sz_s * 34.0),
-                size_mm=(gusset_sz[0], 6.0, gusset_sz[1]),
+                center_mm=(gx, gy, gz),
+                size_mm=(v_gusset_t, v_gusset_span, v_gusset_span),
                 color=gusset_color,
                 catalog_id=corner_hw_id,
                 mass_kg=corner_hw_spec.mass_kg,
@@ -597,16 +620,23 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 explode_dir=(sx_s * -40.0, sy_s * -60.0, sz_s * -40.0),
             )
         )
-        # Top horizontal roof-plane gusset if upgraded joinery
+        # Top horizontal roof-plane corner gusset plate seated flush beneath top rails
         if corner_hw_id in ("CJP3030L", "CBR4040") and cname.endswith("-T"):
+            rg_span = 80.0
+            rg_x = (rg_span / 2.0 + 2.0) if sx_s == 1 else (W - rg_span / 2.0 - 2.0)
+            rg_y = (
+                (post_y_front_inner + rg_span / 2.0 + 2.0)
+                if sy_s == 1
+                else (post_y_rear_inner - rg_span / 2.0 - 2.0)
+            )
             visual_parts.append(
                 VisualPart(
                     id=f"hw-roof-gusset-{cname.lower()}",
                     name=f"Horizontal roof corner gusset ({cname})",
                     category="hardware",
                     assembly="joinery",
-                    center_mm=(cx + sx_s * 42.0, cy + sy_s * 42.0, z_top - half - 3.0),
-                    size_mm=(84.0, 84.0, 4.0),
+                    center_mm=(rg_x, rg_y, side_hdr_z_bot - 3.5),
+                    size_mm=(rg_span, rg_span, 5.0),
                     color=gusset_color,
                     catalog_id=corner_hw_id,
                     mass_kg=corner_hw_spec.mass_kg,
@@ -678,13 +708,20 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
         return pnl
 
-    # Right full wall (two bays)
+    # Right full wall (two bays, 2 mm clean expansion seam at right midpost, flush outside frame)
+    wall_z_bot = -bot_rail_h + 1.0
+    wall_z_top = z_frame_top_outer - 1.0
+    wall_h = wall_z_top - wall_z_bot
+    wall_z_c = (wall_z_bot + wall_z_top) / 2.0
+
+    rf_y0, rf_y1 = -p, y_left_mid - 1.0
+    rr_y0, rr_y1 = y_left_mid + 1.0, D + p
     add_panel(
         "wall-right-front",
         "Right fixed wall (front bay)",
         wall_cat,
-        (x_r + half + wt / 2.0, D / 4.0, H / 2.0),
-        (wt, D / 2.0 + p, H + p),
+        (x_r + half + wt / 2.0 + 0.5, (rf_y0 + rf_y1) / 2.0, wall_z_c),
+        (wt, rf_y1 - rf_y0, wall_h),
         "x",
         "walls",
         structural_shear=shear,
@@ -696,8 +733,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         "wall-right-rear",
         "Right fixed wall (rear bay, passive air inlet)",
         wall_cat,
-        (x_r + half + wt / 2.0, 3.0 * D / 4.0, H / 2.0),
-        (wt, D / 2.0 + p, H + p),
+        (x_r + half + wt / 2.0 + 0.5, (rr_y0 + rr_y1) / 2.0, wall_z_c),
+        (wt, rr_y1 - rr_y0, wall_h),
         "x",
         "walls",
         structural_shear=shear,
@@ -714,7 +751,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             name="Right-wall baffled passive makeup-air inlet hood (240×80 mm)",
             category="airflow",
             assembly="walls",
-            center_mm=(x_r + half + wt + 36.0, 3.0 * D / 4.0, 210.0),
+            center_mm=(x_r + half + wt + 37.5, (rr_y0 + rr_y1) / 2.0, 210.0),
             size_mm=(72.0, inlet_w + 30.0, 260.0),
             color="#34d399",
             opacity=0.82,
@@ -725,13 +762,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
     )
 
-    # Left fixed front bay
+    # Left fixed front bay (stops cleanly 2 mm before left-rear door opening)
+    lf_y0, lf_y1 = -p, y_left_mid + half - 2.0
     add_panel(
         "wall-left-front",
         "Left fixed wall (front half)",
         wall_cat,
-        (x_l - half - wt / 2.0, y_left_mid / 2.0, H / 2.0),
-        (wt, y_left_mid + p, H + p),
+        (x_l - half - wt / 2.0 - 0.5, (lf_y0 + lf_y1) / 2.0, wall_z_c),
+        (wt, lf_y1 - lf_y0, wall_h),
         "x",
         "walls",
         structural_shear=shear,
@@ -740,13 +778,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         explode_dir=(-240.0, 0.0, 0.0),
     )
 
-    # Back fixed left bay (carries Shapeoko controller + STOP pendant cradle)
+    # Back fixed left bay (carries Shapeoko controller + STOP pendant cradle; stops cleanly before opening)
+    bl_x0, bl_x1 = -p, x_back_mid + half - 2.0
     add_panel(
         "wall-back-left",
         "Back fixed wall (controller & STOP mount)",
         wall_cat,
-        (x_back_mid / 2.0, y_b + half + wt / 2.0, H / 2.0),
-        (x_back_mid + p, wt, H + p),
+        ((bl_x0 + bl_x1) / 2.0, y_b + half + wt / 2.0 + 0.5, wall_z_c),
+        (bl_x1 - bl_x0, wt, wall_h),
         "y",
         "walls",
         structural_shear=shear,
@@ -756,12 +795,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     )
 
     # Rear electrical: Shapeoko 5 Pro controller + printed STOP cradle
-    # When back-right uses an exterior sliding door, mount controller on lower interior rear-left pad
-    # so the exterior sliding panel clears wall-back-left cleanly!
+    # When back-right uses an exterior sliding door, mount controller & cradle cleanly inside rear-left
+    # so the exterior sliding panel clears wall-back-left completely!
     ctrl_y = (
-        y_b - half - 52.0
+        D - 52.0
         if variant.side_access == "sliding-exterior"
-        else y_b + half + wt + 46.0
+        else y_b + half + wt + 47.0
     )
     visual_parts.append(
         VisualPart(
@@ -782,13 +821,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             explode_dir=(0.0, 320.0, 0.0),
         )
     )
+    stop_y = (
+        D - 32.0
+        if variant.side_access == "sliding-exterior"
+        else y_b + half + wt + 27.0
+    )
     visual_parts.append(
         VisualPart(
             id="elec-stop-cradle",
             name="3D-printed E-STOP pendant cradle (operator-reachable rear-left)",
             category="printed",
             assembly="rear-electrical",
-            center_mm=(130.0, y_b + half + wt + 32.0, H * 0.65),
+            center_mm=(130.0, stop_y, H * 0.65),
             size_mm=(128.0, 48.0, 154.0),
             color="#ef4444",
             catalog_id="REAR-ELECTRICAL-KIT",
@@ -908,11 +952,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     ]:
         mg = f"{side}-a"
         glz_color = "#7dd3fc" if front_glz.material_kind == "glass" else "#a5f3fc"
+        front_door_y = y_f  # flush inside front frame plane [-p, 0]
         add_panel(
             f"{side}-glazing",
             f"{side.replace('-', ' ').title()} glazing ({front_glz.name})",
             front_glz_cat,
-            (x_center, y_f - 6.0, front_h / 2.0 + 6.0),
+            (x_center, front_door_y, front_h / 2.0 + 6.0),
             (front_leaf_w - 60.0, front_glz.thickness_mm, front_h - 60.0),
             "y",
             side,
@@ -934,7 +979,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     name=f"{side} {seg}",
                     category="extrusion",
                     assembly=side,
-                    center_mm=(cx, y_f - 6.0, cz),
+                    center_mm=(cx, front_door_y, cz),
                     size_mm=(sx, 30.0, sz),
                     color="#cbd5e1",
                     motion_group=mg,
@@ -944,7 +989,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(0.0, -220.0, 0.0),
                 )
             )
-        # Visual hinges & handle
+        # Surface-mounted front hinges & handle seated cleanly on the outer front face (Y < -p)
         for hidx, hz in enumerate(hinge_zs):
             visual_parts.append(
                 VisualPart(
@@ -952,7 +997,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     name=f"{hinge_spec.name} ({side})",
                     category="hardware",
                     assembly=side,
-                    center_mm=(x_pivot, y_f - 18.0, hz),
+                    center_mm=(x_pivot, -p - 8.0, hz),
                     size_mm=(48.0, 14.0, 48.0),
                     color=hinge_color,
                     catalog_id=hinge_cat,
@@ -961,14 +1006,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(0.0, -140.0, 0.0),
                 )
             )
-        handle_x = x_pivot + (-sign * (front_leaf_w - 40.0))
+        handle_x = x_pivot + (-sign * (front_leaf_w - 26.0))
         visual_parts.append(
             VisualPart(
                 id=f"{side}-handle",
                 name=f"{side} U-handle",
                 category="hardware",
                 assembly=side,
-                center_mm=(handle_x, y_f - 36.0, front_h * 0.5),
+                center_mm=(handle_x, -p - 19.0, front_h * 0.5),
                 size_mm=(18.0, 36.0, 115.0),
                 color="#0f172a",
                 motion_group=mg,
@@ -984,7 +1029,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 name=f"{side.replace('-', ' ').title()} front door",
                 side=side,  # type: ignore[arg-type]
                 mechanism="swing",
-                hinge_pivot_mm=(x_pivot, y_f - 15.0, front_h / 2.0 + 6.0),
+                hinge_pivot_mm=(x_pivot, -p, front_h / 2.0 + 6.0),
                 open_angle_deg=100.0,
                 swing_sign=sign,  # type: ignore[arg-type]
                 leaf_width_mm=front_leaf_w,
@@ -1018,7 +1063,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     ]:
         exp_dir = (-260.0, 0.0, 0.0) if is_left else (0.0, 260.0, 0.0)
         if variant.side_access == "bifold-printed-track":
-            leaf_h = H - 66.0
+            leaf_h = side_hdr_z_bot - 66.0
             leaf_a_w = open_w / 2.0 - 20.0
             leaf_b_w = open_w / 2.0 + 20.0
             mass_a = (
@@ -1031,19 +1076,24 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 + (leaf_b_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
                 + 1.3
             )
+            bf_z_c = 6.0 + leaf_h / 2.0
+            track_z_c = side_hdr_z_bot - 19.0  # Z in [side_hdr_z_bot-36, side_hdr_z_bot-2]
             if is_left:
-                pivot = (x_l - half, D, leaf_h / 2.0 + 3.0)
-                c_a = (x_l - half - 15.0, D - leaf_a_w / 2.0, leaf_h / 2.0 + 3.0)
-                c_b = (x_l - half - 15.0, D - leaf_a_w - leaf_b_w / 2.0, leaf_h / 2.0 + 3.0)
+                pivot = (-p - 2.0, D - 2.0, bf_z_c)
+                c_a = (-p - 17.0, D - 2.0 - leaf_a_w / 2.0, bf_z_c)
+                c_b = (-p - 17.0, D - 2.0 - leaf_a_w - leaf_b_w / 2.0, bf_z_c)
                 hdr_id = "rail-left-top-1" if len(left_top_chain) > 2 else "rail-left-top-0"
+                # Track cleanly between left-midpost & rear-left post under rail-left-top
+                tr_y0 = y_left_mid + post_prof.height_mm / 2.0 + 2.0
+                tr_y1 = post_y_rear_inner - 2.0
                 visual_parts.append(
                     VisualPart(
                         id=f"{side}-printed-track",
                         name="Left-rear PETG bifold track + steel adapter",
                         category="printed",
                         assembly=side,
-                        center_mm=(x_l, D - open_w / 2.0, H - 18.0),
-                        size_mm=(46.0, open_w, 36.0),
+                        center_mm=(x_l, (tr_y0 + tr_y1) / 2.0, track_z_c),
+                        size_mm=(p, max(80.0, tr_y1 - tr_y0), 32.0),
                         color="#f97316",
                         catalog_id="BIFOLD-TRACK-KIT",
                         mass_kg=2.65,
@@ -1060,18 +1110,20 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     onsite_ops=["cut-steel-angle-carrier", "drill-tap-M4-adapter", "bevel-keeper-strips"],
                 )
             else:
-                pivot = (W, y_b + half, leaf_h / 2.0 + 3.0)
-                c_a = (W - leaf_a_w / 2.0, y_b + half + 15.0, leaf_h / 2.0 + 3.0)
-                c_b = (W - leaf_a_w - leaf_b_w / 2.0, y_b + half + 15.0, leaf_h / 2.0 + 3.0)
-                hdr_id = "rail-back-top-r"
+                pivot = (W - 2.0, D + p + 2.0, bf_z_c)
+                c_a = (W - 2.0 - leaf_a_w / 2.0, D + p + 17.0, bf_z_c)
+                c_b = (W - 2.0 - leaf_a_w - leaf_b_w / 2.0, D + p + 17.0, bf_z_c)
+                hdr_id = "rail-back-top-1" if len(back_top_chain) > 2 else "rail-back-top-0"
+                tr_x0 = x_back_mid + post_prof.height_mm / 2.0 + 2.0
+                tr_x1 = W - 2.0
                 visual_parts.append(
                     VisualPart(
                         id=f"{side}-printed-track",
                         name="Back-right PETG bifold track + steel adapter",
                         category="printed",
                         assembly=side,
-                        center_mm=(W - open_w / 2.0, y_b, H - 18.0),
-                        size_mm=(open_w, 46.0, 36.0),
+                        center_mm=((tr_x0 + tr_x1) / 2.0, y_b, track_z_c),
+                        size_mm=(max(80.0, tr_x1 - tr_x0), p, 32.0),
                         color="#f97316",
                         catalog_id="BIFOLD-TRACK-KIT",
                         mass_kg=2.65,
@@ -1120,7 +1172,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         ("rail-top", (l_center[0], l_center[1], l_center[2] + leaf_h / 2.0 - 15.0), (30.0, l_w - 60.0, 30.0)),
                         ("rail-bot", (l_center[0], l_center[1], l_center[2] - leaf_h / 2.0 + 15.0), (30.0, l_w - 60.0, 30.0)),
                     ]
-                    handle_c = (l_center[0] - 28.0, l_center[1], l_center[2])
+                    handle_c = (l_center[0] - 34.0, l_center[1], l_center[2])
                     handle_sz = (36.0, 18.0, 108.0)
                 else:
                     frame_segs = [
@@ -1129,7 +1181,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         ("rail-top", (l_center[0], l_center[1], l_center[2] + leaf_h / 2.0 - 15.0), (l_w - 60.0, 30.0, 30.0)),
                         ("rail-bot", (l_center[0], l_center[1], l_center[2] - leaf_h / 2.0 + 15.0), (l_w - 60.0, 30.0, 30.0)),
                     ]
-                    handle_c = (l_center[0], l_center[1] + 28.0, l_center[2])
+                    handle_c = (l_center[0], l_center[1] + 34.0, l_center[2])
                     handle_sz = (18.0, 36.0, 108.0)
                 for seg_name, seg_c, seg_sz in frame_segs:
                     visual_parts.append(
@@ -1164,15 +1216,16 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         explode_dir=exp_dir,
                     )
                 )
-            # Frame hinges + interleaf hinges + overhead steel roller carrier on leaf-b
+            # Frame hinges + interleaf hinges + overhead steel roller carrier cleanly between leaf-b & track
             for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
+                fh_c = (c_a[0] - 24.0, pivot[1], hz) if is_left else (pivot[0], c_a[1] + 24.0, hz)
                 visual_parts.append(
                     VisualPart(
                         id=f"{side}-frame-hinge-{hidx}",
                         name=f"{hinge_spec.name} ({side} frame)",
                         category="hardware",
                         assembly=side,
-                        center_mm=(pivot[0], pivot[1], hz),
+                        center_mm=fh_c,
                         size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
                         color=hinge_color,
                         catalog_id=hinge_cat,
@@ -1182,9 +1235,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     )
                 )
                 inter_c = (
-                    (c_a[0] - 16.0, pivot[1] - leaf_a_w, hz)
+                    (c_a[0] - 24.0, pivot[1] - leaf_a_w, hz)
                     if is_left
-                    else (pivot[0] - leaf_a_w, c_a[1] + 16.0, hz)
+                    else (pivot[0] - leaf_a_w, c_a[1] + 24.0, hz)
                 )
                 visual_parts.append(
                     VisualPart(
@@ -1202,10 +1255,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         explode_dir=exp_dir,
                     )
                 )
+            carrier_z_c = (6.0 + leaf_h + (track_z_c - 16.0)) / 2.0
             carrier_c = (
-                (c_b[0] + 15.0, c_b[1] - leaf_b_w / 2.0 + 25.0, leaf_h + 18.0)
+                (c_b[0] + 15.0, c_b[1] - leaf_b_w / 2.0 + 36.0, carrier_z_c)
                 if is_left
-                else (c_b[0] - leaf_b_w / 2.0 + 25.0, c_b[1] - 15.0, leaf_h + 18.0)
+                else (c_b[0] - leaf_b_w / 2.0 + 36.0, c_b[1] - 15.0, carrier_z_c)
             )
             visual_parts.append(
                 VisualPart(
@@ -1214,7 +1268,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     category="hardware",
                     assembly=side,
                     center_mm=carrier_c,
-                    size_mm=(45.0, 32.0, 42.0) if is_left else (32.0, 45.0, 42.0),
+                    size_mm=(45.0, 32.0, 22.0) if is_left else (32.0, 45.0, 22.0),
                     color="#f59e0b",
                     motion_group=f"{side}-b",
                     catalog_id="BIFOLD-TRACK-KIT",
@@ -1249,19 +1303,20 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 )
             )
         elif variant.side_access == "swing-doors":
-            leaf_h = H - 12.0
+            leaf_h = side_hdr_z_bot - 12.0
             leaf_w = open_w - 8.0
             mass_a = (
                 2.0 * (leaf_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
                 + (leaf_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
                 + 0.65
             )
+            sw_z_c = 6.0 + leaf_h / 2.0
             if is_left:
-                pivot = (x_l - half, y_left_mid + half, leaf_h / 2.0 + 6.0)
-                center = (x_l - half - 15.0, y_left_mid + half + leaf_w / 2.0 + 4.0, leaf_h / 2.0 + 6.0)
+                pivot = (-p - 2.0, y_left_mid + half + 4.0, sw_z_c)
+                center = (-p - 17.0, y_left_mid + half + 4.0 + leaf_w / 2.0, sw_z_c)
             else:
-                pivot = (x_back_mid + half, y_b + half, leaf_h / 2.0 + 6.0)
-                center = (x_back_mid + half + leaf_w / 2.0 + 4.0, y_b + half + 15.0, leaf_h / 2.0 + 6.0)
+                pivot = (x_back_mid + half + 4.0, D + p + 2.0, sw_z_c)
+                center = (x_back_mid + half + 4.0 + leaf_w / 2.0, D + p + 17.0, sw_z_c)
 
             # Proper 30x30 aluminium perimeter door frame + inset 4 mm polycarbonate glazing + hinges + U-handle
             glz_sz = (4.0, leaf_w - 60.0, leaf_h - 60.0) if is_left else (leaf_w - 60.0, 4.0, leaf_h - 60.0)
@@ -1286,7 +1341,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (30.0, leaf_w - 60.0, 30.0)),
                     ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (30.0, leaf_w - 60.0, 30.0)),
                 ]
-                sw_handle_c = (center[0] - 28.0, center[1] + leaf_w / 2.0 - 38.0, center[2])
+                sw_handle_c = (center[0] - 34.0, center[1] + leaf_w / 2.0 - 18.0, center[2])
                 sw_handle_sz = (36.0, 18.0, 115.0)
             else:
                 sw_segs = [
@@ -1295,7 +1350,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (leaf_w - 60.0, 30.0, 30.0)),
                     ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (leaf_w - 60.0, 30.0, 30.0)),
                 ]
-                sw_handle_c = (center[0] + leaf_w / 2.0 - 38.0, center[1] + 28.0, center[2])
+                sw_handle_c = (center[0] + leaf_w / 2.0 - 18.0, center[1] + 34.0, center[2])
                 sw_handle_sz = (18.0, 36.0, 115.0)
             for seg_name, seg_c, seg_sz in sw_segs:
                 visual_parts.append(
@@ -1331,13 +1386,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 )
             )
             for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
+                sh_c = (center[0] - 24.0, pivot[1], hz) if is_left else (pivot[0], center[1] + 24.0, hz)
                 visual_parts.append(
                     VisualPart(
                         id=f"{side}-hinge-{hidx}",
                         name=f"{hinge_spec.name} ({side})",
                         category="hardware",
                         assembly=side,
-                        center_mm=(pivot[0], pivot[1], hz),
+                        center_mm=sh_c,
                         size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
                         color=hinge_color,
                         catalog_id=hinge_cat,
@@ -1368,16 +1424,17 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         elif variant.side_access == "lift-off-framed":
             # Zero-drill Lexan captured in 30x30 aluminium perimeter frame + FSP08 rubber;
             # handles bolt to T-slots, rests in bottom drop-in U-channel, held by 4 frame latches.
-            panel_h = H - 10.0
-            panel_w = open_w + 16.0
+            panel_h = side_hdr_z_bot - 14.0
+            panel_w = open_w - 6.0
+            lf_z_c = 10.0 + panel_h / 2.0
             mass_a = (
                 2.0 * (panel_w + panel_h) / 1000.0 * door_frame_prof.mass_kg_per_m
                 + (panel_w - 60.0) * (panel_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
                 + 0.75
             )
             if is_left:
-                pivot = (x_l - half, y_left_mid + half + open_w / 2.0, H / 2.0)
-                center = (x_l - half - 16.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                pivot = (-p - 2.0, y_left_mid + half + open_w / 2.0, lf_z_c)
+                center = (-p - 17.0, y_left_mid + half + open_w / 2.0, lf_z_c)
                 glz_sz = (4.0, panel_w - 60.0, panel_h - 60.0)
                 segs = [
                     ("stile-1", (center[0], center[1] - panel_w / 2.0 + 15.0, center[2]), (30.0, 30.0, panel_h)),
@@ -1386,8 +1443,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     ("rail-bot", (center[0], center[1], center[2] - panel_h / 2.0 + 15.0), (30.0, panel_w - 60.0, 30.0)),
                 ]
             else:
-                pivot = (x_back_mid + half + open_w / 2.0, y_b + half, H / 2.0)
-                center = (x_back_mid + half + open_w / 2.0, y_b + half + 16.0, H / 2.0)
+                pivot = (x_back_mid + half + open_w / 2.0, D + p + 2.0, lf_z_c)
+                center = (x_back_mid + half + open_w / 2.0, D + p + 17.0, lf_z_c)
                 glz_sz = (panel_w - 60.0, 4.0, panel_h - 60.0)
                 segs = [
                     ("stile-1", (center[0] - panel_w / 2.0 + 15.0, center[1], center[2]), (30.0, 30.0, panel_h)),
@@ -1427,12 +1484,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         explode_dir=exp_dir,
                     )
                 )
-            # Two handles bolted cleanly into the aluminium vertical stiles (zero Lexan holes!)
+            # Two handles bolted cleanly to the outer T-slot face of the aluminium stiles (zero Lexan holes!)
             for gsign in (-1, 1):
                 hc = (
-                    (center[0] - 28.0, center[1] + gsign * (panel_w / 2.0 - 15.0), H * 0.5)
+                    (center[0] - 33.0, center[1] + gsign * (panel_w / 2.0 - 15.0), lf_z_c)
                     if is_left
-                    else (center[0] + gsign * (panel_w / 2.0 - 15.0), center[1] + 28.0, H * 0.5)
+                    else (center[0] + gsign * (panel_w / 2.0 - 15.0), center[1] + 33.0, lf_z_c)
                 )
                 visual_parts.append(
                     VisualPart(
@@ -1450,11 +1507,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         explode_dir=exp_dir,
                     )
                 )
-            # Frame-mounted bottom resting U-channel ledge + 4 quarter-turn top/side latches
+            # Frame-mounted bottom resting U-channel ledge seated cleanly below door & outside bottom rail
             ledge_c = (
-                (x_l - half - 16.0, center[1], z_bot + 4.0)
+                (-p - 18.0, center[1], -3.0)
                 if is_left
-                else (center[0], y_b + half + 16.0, z_bot + 4.0)
+                else (center[0], D + p + 18.0, -3.0)
             )
             visual_parts.append(
                 VisualPart(
@@ -1463,7 +1520,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     category="hardware",
                     assembly=side,
                     center_mm=ledge_c,
-                    size_mm=(36.0, panel_w - 10.0, 22.0) if is_left else (panel_w - 10.0, 36.0, 22.0),
+                    size_mm=(34.0, panel_w - 6.0, 22.0) if is_left else (panel_w - 6.0, 34.0, 22.0),
                     color="#64748b",
                     catalog_id="TOGGLE-CLAMP-KIT",
                     mass_kg=0.55,
@@ -1471,12 +1528,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
                 )
             )
-            for lidx, lz in enumerate((140.0, H - 100.0)):
+            for lidx, lz in enumerate((140.0, side_hdr_z_bot - 100.0)):
                 for sign_s in (-1, 1):
                     lc = (
-                        (center[0] - 18.0, center[1] + sign_s * (panel_w * 0.44), lz)
+                        (center[0] - 25.0, center[1] + sign_s * (panel_w * 0.44), lz)
                         if is_left
-                        else (center[0] + sign_s * (panel_w * 0.44), center[1] + 18.0, lz)
+                        else (center[0] + sign_s * (panel_w * 0.44), center[1] + 25.0, lz)
                     )
                     visual_parts.append(
                         VisualPart(
@@ -1514,17 +1571,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             )
         elif variant.side_access == "lift-off-vhb":
             # Frameless 4 mm Lexan sheet (~4.6 kg) with zero holes:
-            # rests in bottom U-channel, held by frame-mounted turn-buttons, gripped via 3M VHB J-edge pulls.
-            panel_h = H + p
-            panel_w = open_w + p
+            # rests on bottom U-channel, held by frame-mounted turn-buttons, gripped via 3M VHB J-edge pulls.
+            panel_h = z_frame_top_outer - 12.0
+            panel_w = open_w - 4.0
+            vhb_z_c = 10.0 + panel_h / 2.0
             mass_a = (panel_w * panel_h / 1e6) * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3 + 0.35
             if is_left:
-                pivot = (x_l - half, y_left_mid + half + open_w / 2.0, H / 2.0)
-                center = (x_l - half - 4.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                pivot = (-p - 2.0, y_left_mid + half + open_w / 2.0, vhb_z_c)
+                center = (-p - 4.0, y_left_mid + half + open_w / 2.0, vhb_z_c)
                 size = (4.0, panel_w, panel_h)
             else:
-                pivot = (x_back_mid + half + open_w / 2.0, y_b + half, H / 2.0)
-                center = (x_back_mid + half + open_w / 2.0, y_b + half + 4.0, H / 2.0)
+                pivot = (x_back_mid + half + open_w / 2.0, D + p + 2.0, vhb_z_c)
+                center = (x_back_mid + half + open_w / 2.0, D + p + 4.0, vhb_z_c)
                 size = (panel_w, 4.0, panel_h)
 
             add_panel(
@@ -1541,12 +1599,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 category="glazing",
                 explode_dir=exp_dir,
             )
-            # Two anodized aluminium J-profile edge-pull strips bonded with 3M VHB tape (zero holes!)
+            # Two anodized aluminium J-profile edge-pull strips bonded cleanly onto outer face via 3M VHB
             for gsign in (-1, 1):
                 ec = (
-                    (center[0] - 11.0, center[1] + gsign * (panel_w / 2.0 - 12.0), H * 0.5)
+                    (center[0] - 13.0, center[1] + gsign * (panel_w / 2.0 - 16.0), vhb_z_c)
                     if is_left
-                    else (center[0] + gsign * (panel_w / 2.0 - 12.0), center[1] + 11.0, H * 0.5)
+                    else (center[0] + gsign * (panel_w / 2.0 - 16.0), center[1] + 13.0, vhb_z_c)
                 )
                 visual_parts.append(
                     VisualPart(
@@ -1564,11 +1622,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         explode_dir=exp_dir,
                     )
                 )
-            # Bottom drop-in U-channel ledge + 4 frame-mounted overlapping turn-button clamps (zero holes!)
+            # Bottom drop-in U-channel ledge seated cleanly below Lexan & outside bottom frame rail
             ledge_c = (
-                (x_l - half - 8.0, center[1], z_bot + 5.0)
+                (-p - 10.0, center[1], -2.0)
                 if is_left
-                else (center[0], y_b + half + 8.0, z_bot + 5.0)
+                else (center[0], D + p + 10.0, -2.0)
             )
             visual_parts.append(
                 VisualPart(
@@ -1577,7 +1635,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     category="hardware",
                     assembly=side,
                     center_mm=ledge_c,
-                    size_mm=(18.0, panel_w - 16.0, 20.0) if is_left else (panel_w - 16.0, 18.0, 20.0),
+                    size_mm=(18.0, panel_w - 8.0, 20.0) if is_left else (panel_w - 8.0, 18.0, 20.0),
                     color="#64748b",
                     catalog_id="TOGGLE-CLAMP-KIT",
                     mass_kg=0.40,
@@ -1585,12 +1643,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
                 )
             )
-            for lidx, lz in enumerate((160.0, H - 100.0)):
+            for lidx, lz in enumerate((160.0, side_hdr_z_bot - 100.0)):
                 for sign_s in (-1, 1):
                     lc = (
-                        (x_l - half - 10.0, center[1] + sign_s * (panel_w * 0.48), lz)
+                        (center[0] - 11.0, center[1] + sign_s * (panel_w * 0.44), lz)
                         if is_left
-                        else (center[0] + sign_s * (panel_w * 0.48), y_b + half + 10.0, lz)
+                        else (center[0] + sign_s * (panel_w * 0.44), center[1] + 11.0, lz)
                     )
                     visual_parts.append(
                         VisualPart(
@@ -1627,18 +1685,22 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             )
         else:  # sliding-exterior
             # Exterior 1D straight sliding door: 30x30 framed Lexan (zero holes!) riding on
-            # top & bottom exterior aluminium tracks. Left-rear slides forward over wall-left-front;
-            # back-right slides left over wall-back-left. Zero swing clearance, zero lifting!
-            leaf_h = H - 24.0
-            leaf_w = open_w + 20.0
+            # top & bottom exterior aluminium tracks cleanly outside the fixed wall plane (5 mm air gap).
+            sl_offset = p + wt + 21.0  # inner door face sits 6 mm outside fixed wall outer face
+            leaf_h = side_hdr_z_bot - 36.0
+            sl_z_c = 12.0 + leaf_h / 2.0  # Z in [12, side_hdr_z_bot - 24]
+            track_top_z = side_hdr_z_bot + 16.0  # Z in [side_hdr_z_bot+5, side_hdr_z_bot+27]
+            vwheel_z = side_hdr_z_bot - 10.0  # Z in [side_hdr_z_bot-23, side_hdr_z_bot+3] (bridges door -> track!)
+            track_bot_z = -12.0  # Z in [-22, -2], cleanly below door bottom Z=12
+            leaf_w = open_w + 16.0
             mass_a = (
                 2.0 * (leaf_w + leaf_h) / 1000.0 * door_frame_prof.mass_kg_per_m
                 + (leaf_w - 60.0) * (leaf_h - 60.0) / 1e6 * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3
                 + 1.1
             )
             if is_left:
-                pivot = (x_l - half - 28.0, y_left_mid + half + open_w / 2.0, H / 2.0)
-                center = (x_l - half - 28.0, y_left_mid + half + open_w / 2.0, H / 2.0)
+                pivot = (-sl_offset, y_left_mid + half + open_w / 2.0, sl_z_c)
+                center = (-sl_offset, y_left_mid + half + open_w / 2.0, sl_z_c)
                 glz_sz = (4.0, leaf_w - 60.0, leaf_h - 60.0)
                 sl_segs = [
                     ("stile-1", (center[0], center[1] - leaf_w / 2.0 + 15.0, center[2]), (30.0, 30.0, leaf_h)),
@@ -1646,18 +1708,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (30.0, leaf_w - 60.0, 30.0)),
                     ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (30.0, leaf_w - 60.0, 30.0)),
                 ]
-                handle_c = (center[0] - 26.0, center[1] - leaf_w / 2.0 + 28.0, center[2])
+                handle_c = (center[0] - 32.0, center[1] - leaf_w / 2.0 + 18.0, center[2])
                 handle_sz = (32.0, 18.0, 120.0)
                 # Full-depth exterior top & bottom sliding rails (Y = 0..D)
-                for rtag, rz in (("top", z_top), ("bot", z_bot)):
+                for rtag, rz, rzh in (("top", track_top_z, 22.0), ("bot", track_bot_z, 20.0)):
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-slide-rail-{rtag}",
                             name=f"{side} exterior 1D sliding track ({rtag})",
                             category="hardware",
                             assembly=side,
-                            center_mm=(x_l - half - 28.0, D / 2.0, rz),
-                            size_mm=(34.0, D + p, 24.0),
+                            center_mm=(-sl_offset, D / 2.0, rz),
+                            size_mm=(34.0, D + p, rzh),
                             color="#0ea5e9",
                             catalog_id="SLIDING-TRACK-KIT",
                             mass_kg=0.65,
@@ -1672,8 +1734,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                             name=f"{side} top V-wheel roller carriage",
                             category="hardware",
                             assembly=side,
-                            center_mm=(center[0], center[1] + wsign * (leaf_w * 0.36), z_top - 12.0),
-                            size_mm=(38.0, 52.0, 32.0),
+                            center_mm=(center[0], center[1] + wsign * (leaf_w * 0.36), vwheel_z),
+                            size_mm=(34.0, 52.0, 24.0),
                             color="#f59e0b",
                             motion_group=f"{side}-a",
                             catalog_id="SLIDING-TRACK-KIT",
@@ -1683,8 +1745,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         )
                     )
             else:
-                pivot = (x_back_mid + half + open_w / 2.0, y_b + half + 28.0, H / 2.0)
-                center = (x_back_mid + half + open_w / 2.0, y_b + half + 28.0, H / 2.0)
+                pivot = (x_back_mid + half + open_w / 2.0, D + sl_offset, sl_z_c)
+                center = (x_back_mid + half + open_w / 2.0, D + sl_offset, sl_z_c)
                 glz_sz = (leaf_w - 60.0, 4.0, leaf_h - 60.0)
                 sl_segs = [
                     ("stile-1", (center[0] - leaf_w / 2.0 + 15.0, center[1], center[2]), (30.0, 30.0, leaf_h)),
@@ -1692,18 +1754,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (leaf_w - 60.0, 30.0, 30.0)),
                     ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (leaf_w - 60.0, 30.0, 30.0)),
                 ]
-                handle_c = (center[0] - leaf_w / 2.0 + 28.0, center[1] + 26.0, center[2])
+                handle_c = (center[0] - leaf_w / 2.0 + 18.0, center[1] + 32.0, center[2])
                 handle_sz = (18.0, 32.0, 120.0)
                 # Full-width exterior top & bottom sliding rails (X = 0..W)
-                for rtag, rz in (("top", z_top), ("bot", z_bot)):
+                for rtag, rz, rzh in (("top", track_top_z, 22.0), ("bot", track_bot_z, 20.0)):
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-slide-rail-{rtag}",
                             name=f"{side} exterior 1D sliding track ({rtag})",
                             category="hardware",
                             assembly=side,
-                            center_mm=(W / 2.0, y_b + half + 28.0, rz),
-                            size_mm=(W + p, 34.0, 24.0),
+                            center_mm=(W / 2.0, D + sl_offset, rz),
+                            size_mm=(W + p, 34.0, rzh),
                             color="#0ea5e9",
                             catalog_id="SLIDING-TRACK-KIT",
                             mass_kg=0.65,
@@ -1718,8 +1780,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                             name=f"{side} top V-wheel roller carriage",
                             category="hardware",
                             assembly=side,
-                            center_mm=(center[0] + wsign * (leaf_w * 0.36), center[1], z_top - 12.0),
-                            size_mm=(52.0, 38.0, 32.0),
+                            center_mm=(center[0] + wsign * (leaf_w * 0.36), center[1], vwheel_z),
+                            size_mm=(52.0, 34.0, 24.0),
                             color="#f59e0b",
                             motion_group=f"{side}-a",
                             catalog_id="SLIDING-TRACK-KIT",
@@ -1872,11 +1934,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     visual_parts.append(
         VisualPart(
             id="hose-roof-bulkhead",
-            name="Roof vacuum hose bulkhead collar (clear of roof beams)",
+            name="Roof vacuum hose bulkhead collar (top-mounted flange, clear of roof beams)",
             category="hose",
             assembly="hose",
-            center_mm=(roof_entry[0], roof_entry[1], roof_z + 18.0),
-            size_mm=(dims.hose_od_mm + 24.0, dims.hose_od_mm + 24.0, 50.0),
+            center_mm=(roof_entry[0], roof_entry[1], roof_z + wt / 2.0 + 25.0),
+            size_mm=(dims.hose_od_mm + 24.0, dims.hose_od_mm + 24.0, 48.0),
             shape="cylinder",
             color="#38bdf8",
             motion_group="hose",
@@ -1929,19 +1991,38 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     if variant.front_doors == "polycarb-6mm-mullion":
         clearance_notes.append("Centre mullion must be unclipped for full 1219 mm sheet loading.")
 
+    # Exact 3D AABB static part-interference audit (excludes translucent reference envelopes)
+    phys_parts = [vp for vp in visual_parts if vp.category != "reference"]
+    collision_pairs: list[str] = []
+    for i in range(len(phys_parts)):
+        a = phys_parts[i]
+        ax0, ay0, az0 = (a.center_mm[k] - a.size_mm[k] / 2.0 for k in range(3))
+        ax1, ay1, az1 = (a.center_mm[k] + a.size_mm[k] / 2.0 for k in range(3))
+        for j in range(i + 1, len(phys_parts)):
+            b = phys_parts[j]
+            bx0, by0, bz0 = (b.center_mm[k] - b.size_mm[k] / 2.0 for k in range(3))
+            bx1, by1, bz1 = (b.center_mm[k] + b.size_mm[k] / 2.0 for k in range(3))
+            ox = min(ax1, bx1) - max(ax0, bx0)
+            oy = min(ay1, by1) - max(ay0, by0)
+            oz = min(az1, bz1) - max(az0, bz0)
+            if ox > 0.5 and oy > 0.5 and oz > 0.5:
+                collision_pairs.append(f"{a.id} <-> {b.id} ({ox:.1f}×{oy:.1f}×{oz:.1f} mm)")
+
     clearance = GeometryClearanceReport(
         workpiece_loading_ok=workpiece_ok,
         front_aperture_width_mm=round(front_aperture_w, 1),
         front_aperture_height_mm=round(front_h, 1),
         loading_margin_width_mm=round(loading_margin_w, 1),
         loading_margin_height_mm=round(loading_margin_h, 1),
-        swept_door_collision_free=True,
+        swept_door_collision_free=(len(collision_pairs) == 0),
         air_inlet_width_mm=inlet_w,
         air_inlet_height_mm=inlet_h,
         air_inlet_min_passage_mm2=round(inlet_min_passage, 1),
         hose_cross_section_mm2=round(hose_area, 1),
         inlet_to_hose_ratio=round(inlet_ratio, 2),
         right_wall_no_service_items=(dims.right_wall_clearance_mm >= 120.0),
+        collision_pair_count=len(collision_pairs),
+        collision_pairs=collision_pairs[:20],
         notes=clearance_notes,
     )
 
