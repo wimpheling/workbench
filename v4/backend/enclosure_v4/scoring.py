@@ -328,6 +328,8 @@ def build_bom(design: DesignGraph) -> BomReport:
         add_misc("TOGGLE-CLAMP-KIT", 16, "pcs", "4 quick-release clamps × 4 roof panels.")
     elif variant.roof_style == "three-panel-clamped":
         add_misc("TOGGLE-CLAMP-KIT", 12, "pcs", "4 quick-release clamps × 3 roof panels.")
+    elif variant.roof_style == "one-piece-single-beam":
+        add_misc("TOGGLE-CLAMP-KIT", 6, "pcs", "6 perimeter draw latches securing one solid roof deck over stout 30×60 beam.")
     else:
         add_misc("TOGGLE-CLAMP-KIT", 4, "pcs", "2 front draw latches × 2 hinged roof lids.")
 
@@ -407,12 +409,14 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         "four-panel-clamped": 16,
         "three-panel-clamped": 12,
         "two-panel-hinged": 4,
+        "one-piece-single-beam": 6,
     }[variant.roof_style]
     roof_remove_s = {
         "six-panel-bolted": 420.0,
         "four-panel-clamped": 25.0,
         "three-panel-clamped": 20.0,
         "two-panel-hinged": 10.0,
+        "one-piece-single-beam": 30.0,
     }[variant.roof_style]
 
     joint_fasteners = sum(j.fastener_count for j in design.joints)
@@ -461,7 +465,7 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
     two_person_steps = 1
     if variant.front_doors == "glass-4mm-inset":
         two_person_steps += 2
-    if variant.roof_style == "two-panel-hinged":
+    if variant.roof_style in ("two-panel-hinged", "one-piece-single-beam"):
         two_person_steps += 1
 
     score = 100.0
@@ -673,6 +677,13 @@ def evaluate_invariants(
         else max(25.0, mujoco.hose_test.peak_carriage_drag_n),
         22.0, "N", "<=", "assumed",
         f"Peak X-carriage drag {mujoco.hose_test.peak_carriage_drag_n:.1f} N; max bend {mujoco.hose_test.max_hose_bend_angle_deg:.0f}°.",
+    )
+    check(
+        "HOS-03", "hose", "hard",
+        "Roof hose bulkhead clears every roof metal beam",
+        design.hose.bulkhead_beam_clearance_mm,
+        20.0, "mm", ">=", "verified-spec",
+        f"Bulkhead collar sits {design.hose.bulkhead_beam_clearance_mm:.1f} mm clear of nearest roof extrusion.",
     )
     check(
         "MNT-01", "mounting", "advisory",

@@ -35,6 +35,11 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
     assert rec.design.clearance.inlet_to_hose_ratio >= 2.0
     assert len(rec.bom.assembly_steps) >= 6
     assert len(summary.pareto_frontier_ids) >= 1
+    # Every preset must keep its roof hose bulkhead cleanly clear of all roof metal beams!
+    for ev in summary.evaluations:
+        assert ev.design.hose.bulkhead_beam_clearance_mm >= 20.0, (
+            f"{ev.design.variant.id} hose bulkhead collides with roof beam!"
+        )
 
 
 def test_ablation_study_identifies_shear_walls_as_top_racking_fix():

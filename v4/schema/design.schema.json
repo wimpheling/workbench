@@ -537,6 +537,11 @@
           "default": 2800.0,
           "title": "Estimated Total Length Mm",
           "type": "number"
+        },
+        "bulkhead_beam_clearance_mm": {
+          "default": 100.0,
+          "title": "Bulkhead Beam Clearance Mm",
+          "type": "number"
         }
       },
       "required": [
@@ -898,10 +903,11 @@
         "roof_style": {
           "default": "three-panel-clamped",
           "enum": [
-            "six-panel-bolted",
-            "four-panel-clamped",
+            "one-piece-single-beam",
+            "two-panel-hinged",
             "three-panel-clamped",
-            "two-panel-hinged"
+            "four-panel-clamped",
+            "six-panel-bolted"
           ],
           "title": "Roof Style",
           "type": "string"

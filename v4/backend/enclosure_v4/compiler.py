@@ -47,12 +47,14 @@ def _profile_selection(variant: VariantSpec) -> tuple[str, str, str, str, float]
     if variant.frame_profile == "3060-headers":
         roof_code = (
             "AST03006006"
-            if variant.roof_style == "six-panel-bolted"
+            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "six-panel-bolted")
             else "AST03003004"
         )
         return ("AST03003004", "AST03006006", "AST03003004", roof_code, 30.0)
     roof_code = (
-        "AST03006006" if variant.roof_style == "six-panel-bolted" else "AST03003004"
+        "AST03006006"
+        if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "six-panel-bolted")
+        else "AST03003004"
     )
     return ("AST03003004", "AST03003004", "AST03003004", roof_code, 30.0)
 
@@ -119,11 +121,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     x_back_mid = W - dims.back_opening_width_mm - half
     x_front_mid = W / 2.0
 
-    # Roof crossbar Y stations
+    # Roof crossbar Y stations (align single central beam collinearly with left midpost!)
     if variant.roof_style in ("six-panel-bolted", "three-panel-clamped"):
         roof_ys = [D / 3.0, 2.0 * D / 3.0]
     else:
-        roof_ys = [D / 2.0]
+        roof_ys = [y_left_mid]
 
     # ------------------------------------------------------------------
     # 1. Structural Nodes
@@ -164,9 +166,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     add_node("N_BM_B", x_back_mid, y_b, z_bot, "table-contact", "back-mid-base")
     add_node("N_BM_T", x_back_mid, y_b, z_top, "free", "back-mid-top")
 
-    # Right midpost (at mid-depth for roof crossbar / wall support)
-    add_node("N_RM_B", x_r, D / 2.0, z_bot, "table-contact", "right-mid-base")
-    add_node("N_RM_T", x_r, D / 2.0, z_top, "free", "right-mid-top")
+    # Right midpost (collinear with left midpost & central roof beam!)
+    add_node("N_RM_B", x_r, y_left_mid, z_bot, "table-contact", "right-mid-base")
+    add_node("N_RM_T", x_r, y_left_mid, z_top, "free", "right-mid-top")
 
     # Roof crossbar nodes along left & right top rails (reuse midpost node if coincident)
     roof_bar_nodes: list[tuple[str, str, str, float]] = []
@@ -179,7 +181,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         nm = add_node(f"N_RB{idx}_M", W / 2.0, ry, z_top, "free", "roof-bar-mid")
         nr = (
             "N_RM_T"
-            if abs(ry - D / 2.0) <= 20.0
+            if abs(ry - y_left_mid) <= 20.0
             else add_node(f"N_RB{idx}_R", x_r, ry, z_top, "free", "roof-bar-right")
         )
         roof_bar_nodes.append((nl, nm, nr, ry))
@@ -354,7 +356,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         add_beam(bid, f"Left top header seg {i+1}", side_hdr_code, ni, nj, "frame", 0.0, ji, jj, "#94a3b8")
 
     # Right top rail chain
-    right_top_chain: list[tuple[str, float]] = [("N_FR_T", y_f), ("N_RM_T", D / 2.0), ("N_RR_T", y_b)]
+    right_top_chain: list[tuple[str, float]] = [("N_FR_T", y_f), ("N_RM_T", y_left_mid), ("N_RR_T", y_b)]
     seen_r = {"N_FR_T", "N_RM_T", "N_RR_T"}
     for _nl, _nm, nr, ry in roof_bar_nodes:
         if nr not in seen_r:
@@ -635,8 +637,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         nx, ny = 2, 2
     elif variant.roof_style == "three-panel-clamped":
         nx, ny = 1, 3
-    else:
+    elif variant.roof_style == "two-panel-hinged":
         nx, ny = 1, 2
+    else:  # one-piece-single-beam: one solid roof panel over a single stout upright 30x60 centre beam
+        nx, ny = 1, 1
 
     pw = (W + 2 * p - (nx - 1) * 2.0) / nx
     pd = (D + 2 * p - (ny - 1) * 2.0) / ny
@@ -1657,10 +1661,34 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 30.0
         est_len = 3300.0
 
-    roof_entry = (W * 0.25, D * 0.5)
+    # Place roof hose entry cleanly inside an open roof bay — NEVER through a roof metal beam!
+    # If there is a single middle beam at Y = D/2, place entry in rear-left open bay (Y = 0.74*D).
+    # If there are two beams at D/3 and 2D/3, place entry in the centre of the middle bay (Y = 0.5*D).
+    has_mid_beam = any(abs(ry - D / 2.0) < 80.0 for ry in roof_ys)
+    roof_entry = (W * 0.25, D * 0.74 if has_mid_beam else D * 0.5)
+
+    # Measure exact edge-to-edge clearance from bulkhead outer radius to every roof beam
+    bulkhead_rad = (dims.hose_od_mm + 24.0) / 2.0
+    min_beam_clr = 9999.0
+    for bm in beams:
+        if bm.assembly != "roof":
+            continue
+        p1 = nodes[bm.node_i].xyz_mm
+        p2 = nodes[bm.node_j].xyz_mm
+        # Distance from roof_entry (2D XY) to beam segment p1->p2
+        vx, vy = p2[0] - p1[0], p2[1] - p1[1]
+        l2 = vx * vx + vy * vy
+        if l2 < 1e-6:
+            continue
+        t_proj = max(0.0, min(1.0, ((roof_entry[0] - p1[0]) * vx + (roof_entry[1] - p1[1]) * vy) / l2))
+        qx, qy = p1[0] + t_proj * vx, p1[1] + t_proj * vy
+        dist_center = math.hypot(roof_entry[0] - qx, roof_entry[1] - qy)
+        beam_half_w = (bm.section_height_mm if bm.roll_deg == 90.0 else bm.section_width_mm) / 2.0
+        min_beam_clr = min(min_beam_clr, dist_center - beam_half_w - bulkhead_rad)
+
     hose = HoseRouteSpec(
         system=variant.hose_system,
-        roof_entry_xy_mm=roof_entry,
+        roof_entry_xy_mm=(round(roof_entry[0], 1), round(roof_entry[1], 1)),
         roof_underside_z_mm=roof_underside,
         obstacle_top_z_mm=dims.machine_obstacle_height_mm,
         available_headroom_mm=round(available_headroom, 1),
@@ -1669,12 +1697,13 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         min_bend_radius_mm=dims.hose_min_bend_radius_mm,
         required_loop_height_mm=round(req_loop, 1),
         estimated_total_length_mm=est_len,
+        bulkhead_beam_clearance_mm=round(min_beam_clr, 1),
     )
 
     visual_parts.append(
         VisualPart(
             id="hose-roof-bulkhead",
-            name="Roof vacuum hose bulkhead collar",
+            name="Roof vacuum hose bulkhead collar (clear of roof beams)",
             category="hose",
             assembly="hose",
             center_mm=(roof_entry[0], roof_entry[1], roof_z + 18.0),
@@ -1689,25 +1718,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
     )
 
-    # Overhead hose support hardware visuals (boom arm vs XY twin Y-rails)
-    if variant.hose_system == "overhead-boom":
-        visual_parts.append(
-            VisualPart(
-                id="hose-overhead-boom-arm",
-                name="Articulated overhead dust-hose boom arm",
-                category="hose",
-                assembly="hose",
-                center_mm=(roof_entry[0] + 320.0, roof_entry[1], roof_underside - 28.0),
-                size_mm=(680.0, 24.0, 24.0),
-                color="#0284c7",
-                motion_group="hose",
-                catalog_id="HOSE-BOOM-KIT",
-                mass_kg=1.4,
-                provenance="assumed",
-                explode_dir=(0.0, 0.0, 140.0),
-            )
-        )
-    elif variant.hose_system == "xy-trolley":
+    # Stationary overhead rails for XY trolley (the moving boom arm & moving X-bridge animate live with the hose!)
+    if variant.hose_system == "xy-trolley":
         for rx_id, rx_pos in (("left", 140.0), ("right", W - 140.0)):
             visual_parts.append(
                 VisualPart(
@@ -1725,22 +1737,6 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(0.0, 0.0, 150.0),
                 )
             )
-        visual_parts.append(
-            VisualPart(
-                id="hose-xy-bridge",
-                name="XY hose suspension transverse X-bridge",
-                category="hose",
-                assembly="hose",
-                center_mm=(W / 2.0, D / 2.0, roof_underside - 58.0),
-                size_mm=(W - 260.0, 24.0, 24.0),
-                color="#38bdf8",
-                motion_group="hose",
-                catalog_id="HOSE-XY-TROLLEY-KIT",
-                mass_kg=1.6,
-                provenance="assumed",
-                explode_dir=(0.0, 0.0, 130.0),
-            )
-        )
 
     # ------------------------------------------------------------------
     # 6. Geometric Clearances, Workpiece Loading & Airflow Ratio

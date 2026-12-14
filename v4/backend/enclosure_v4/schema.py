@@ -27,7 +27,11 @@ SideAccessChoice = Literal[
     "sliding-exterior",
 ]
 RoofStyleChoice = Literal[
-    "six-panel-bolted", "four-panel-clamped", "three-panel-clamped", "two-panel-hinged"
+    "one-piece-single-beam",
+    "two-panel-hinged",
+    "three-panel-clamped",
+    "four-panel-clamped",
+    "six-panel-bolted",
 ]
 WallMaterialChoice = Literal["wood-6mm", "plywood-9mm", "plywood-12mm"]
 HoseSystemChoice = Literal["straight-placeholder", "overhead-boom", "xy-trolley"]
@@ -272,6 +276,7 @@ class HoseRouteSpec(BaseModel):
     hose_mass_kg_per_m: float = 0.35
     hose_bend_stiffness_nm_per_rad: float = 1.2
     estimated_total_length_mm: float = 2800.0
+    bulkhead_beam_clearance_mm: float = 100.0
 
 
 class GeometryClearanceReport(BaseModel):

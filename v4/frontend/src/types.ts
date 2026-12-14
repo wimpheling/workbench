@@ -43,10 +43,11 @@ export interface VariantSpec {
     | "lift-off-vhb"
     | "sliding-exterior";
   roof_style:
-    | "six-panel-bolted"
-    | "four-panel-clamped"
+    | "one-piece-single-beam"
+    | "two-panel-hinged"
     | "three-panel-clamped"
-    | "two-panel-hinged";
+    | "four-panel-clamped"
+    | "six-panel-bolted";
   wall_material: "wood-6mm" | "plywood-9mm" | "plywood-12mm";
   hose_system: "straight-placeholder" | "overhead-boom" | "xy-trolley";
   hinge_class: "cfg-3030-pa6" | "metal-heavy-duty";
@@ -144,6 +145,7 @@ export interface HoseRouteSpec {
   min_bend_radius_mm: number;
   required_loop_height_mm: number;
   estimated_total_length_mm: number;
+  bulkhead_beam_clearance_mm?: number;
 }
 
 export interface GeometryClearanceReport {

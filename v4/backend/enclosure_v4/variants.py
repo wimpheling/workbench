@@ -28,19 +28,19 @@ PRESET_VARIANTS: list[VariantSpec] = [
     ),
     VariantSpec(
         id="hybrid-3060-sliding",
-        name="3060 Frame · Exterior Sliding Doors · 3-Panel Roof (1080mm)",
+        name="3060 Frame · Exterior Sliding Doors · 1-Beam Roof (1080mm)",
         description=(
-            "Zero outward swing clearance & zero lifting: 30×60 primary posts & headers, "
-            "CJP3030L corner gussets + 9 mm birch shear walls, aluminium-framed 1D exterior "
-            "sliding doors on left-rear and back-right (zero Lexan holes, slides cleanly over "
-            "fixed wall bays), 5 mm polycarbonate front doors, 3-panel clamped roof, overhead boom."
+            "Zero outward swing clearance & zero lifting: 30×60 primary posts, headers & "
+            "ONE stout upright 30×60 central roof beam, CJP3030L corner gussets + 9 mm birch "
+            "shear walls, aluminium-framed 1D exterior sliding doors on left-rear and back-right "
+            "(zero Lexan holes), 5 mm polycarb front doors, 2-panel roof, pivoting hose boom."
         ),
         dimensions=EnclosureDimensions(height_mm=1080.0),
         frame_profile="3060-full",
         joinery="cbr-plus-gussets",
         front_doors="polycarb-5mm-inset",
         side_access="sliding-exterior",
-        roof_style="three-panel-clamped",
+        roof_style="two-panel-hinged",
         wall_material="plywood-9mm",
         hose_system="overhead-boom",
         hinge_class="metal-heavy-duty",
@@ -48,19 +48,19 @@ PRESET_VARIANTS: list[VariantSpec] = [
     ),
     VariantSpec(
         id="hybrid-3060-liftoff-framed",
-        name="3060 Frame · Alum-Framed Lift-Off Doors · 3-Panel Roof (1080mm)",
+        name="3060 Frame · Alum-Framed Lift-Off · 1-Beam Roof (1080mm)",
         description=(
-            "Zero-drill framed removable doors: 30×60 frame + gussets + 9 mm shear walls, "
-            "left-rear and back-right Lexan panes captured in 30×30 aluminium perimeter frames "
-            "with FSP08 rubber (handles bolt to T-slots, zero holes in Lexan), bottom drop-in "
-            "resting channel, quarter-turn latches, 3-panel clamped roof, overhead boom."
+            "Zero-drill framed removable doors: 30×60 frame + ONE stout upright 30×60 central "
+            "roof beam + gussets + 9 mm shear walls, left-rear and back-right Lexan captured "
+            "in 30×30 aluminium perimeter frames with FSP08 rubber (zero Lexan holes), bottom "
+            "drop-in resting channel, 2-panel roof, pivoting hose boom."
         ),
         dimensions=EnclosureDimensions(height_mm=1080.0),
         frame_profile="3060-full",
         joinery="cbr-plus-gussets",
         front_doors="polycarb-5mm-inset",
         side_access="lift-off-framed",
-        roof_style="three-panel-clamped",
+        roof_style="two-panel-hinged",
         wall_material="plywood-9mm",
         hose_system="overhead-boom",
         hinge_class="metal-heavy-duty",
@@ -68,19 +68,19 @@ PRESET_VARIANTS: list[VariantSpec] = [
     ),
     VariantSpec(
         id="hybrid-3060-liftoff-vhb",
-        name="3060 Frame · 3M VHB Edge-Pull Lift-Off · 3-Panel Roof (1080mm)",
+        name="3060 Frame · 3M VHB Lift-Off · 1-Beam Solid Roof (1080mm)",
         description=(
-            "Lightest & cheapest zero-drill lift-off: 30×60 frame + gussets + 9 mm shear walls, "
-            "frameless 4 mm Lexan sheets (~4.6 kg) resting in bottom U-channels with 3M VHB "
-            "aluminium J-edge pulls (zero holes in Lexan) and frame-mounted turn-button clamps, "
-            "5 mm polycarb front doors, 3-panel clamped roof, overhead boom."
+            "Lightest & cheapest zero-drill lift-off: 30×60 frame + ONE stout upright 30×60 "
+            "central roof beam + single solid roof deck, gussets + 9 mm shear walls, frameless "
+            "4 mm Lexan sheets (~4.6 kg) with 3M VHB J-edge pulls (zero Lexan holes), "
+            "5 mm polycarb front doors, pivoting hose boom."
         ),
         dimensions=EnclosureDimensions(height_mm=1080.0),
         frame_profile="3060-full",
         joinery="cbr-plus-gussets",
         front_doors="polycarb-5mm-inset",
         side_access="lift-off-vhb",
-        roof_style="three-panel-clamped",
+        roof_style="one-piece-single-beam",
         wall_material="plywood-9mm",
         hose_system="overhead-boom",
         hinge_class="metal-heavy-duty",

@@ -84,10 +84,11 @@ def list_variants() -> dict[str, object]:
                 {"value": "bifold-printed-track", "label": "Printed PETG overhead track bifolds (v3)"},
             ],
             "roof_style": [
-                {"value": "six-panel-bolted", "label": "6 panels · 84 M6 bolts (v3)"},
+                {"value": "one-piece-single-beam", "label": "1 solid roof deck · 1 stout upright 30×60 centre beam (stiffest)"},
+                {"value": "two-panel-hinged", "label": "2 panels · 1 stout upright 30×60 centre beam + 4 latches"},
+                {"value": "three-panel-clamped", "label": "3 panels · 2 crossbars + 12 quick-release clamps"},
                 {"value": "four-panel-clamped", "label": "4 panels · 16 quick-release clamps"},
-                {"value": "three-panel-clamped", "label": "3 panels · 12 quick-release clamps"},
-                {"value": "two-panel-hinged", "label": "2 panels · hinged lids + 4 draw latches"},
+                {"value": "six-panel-bolted", "label": "6 panels · 84 M6 bolts (v3)"},
             ],
             "wall_material": [
                 {"value": "wood-6mm", "label": "6 mm plywood (non-structural)"},

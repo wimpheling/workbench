@@ -412,6 +412,8 @@ export default function Viewport3D(props: Viewport3DProps) {
     const frame = props.hoseFrame ?? props.evaluation.mujoco.hose_test.frames[0];
     if (!frame || frame.hose_points_mm.length < 2) return;
 
+    const hoseSpec = props.evaluation.design.hose;
+    const dims = props.evaluation.design.variant.dimensions;
     const pts = frame.hose_points_mm.map((p) => toThree(p));
     const curve = new THREE.CatmullRomCurve3(pts);
     const snagged = props.evaluation.mujoco.hose_test.snagged_or_kinked;
@@ -425,8 +427,64 @@ export default function Viewport3D(props: Viewport3DProps) {
     );
     hoseGroup.add(tube);
 
+    // Live animated overhead support mechanism moving WITH the hose!
+    if (hoseSpec.system === "overhead-boom" && frame.hose_points_mm.length >= 2) {
+      const anchorZ = hoseSpec.roof_underside_z_mm - hoseSpec.suspension_drop_mm;
+      const pivotPos = toThree([
+        hoseSpec.roof_entry_xy_mm[0],
+        hoseSpec.roof_entry_xy_mm[1],
+        anchorZ + 22,
+      ]);
+      const tipRaw = frame.hose_points_mm[1];
+      const tipPos = toThree([tipRaw[0], tipRaw[1], anchorZ + 22]);
+
+      // Roof swivel hub under bulkhead
+      const hub = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.055, 16),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.6 })
+      );
+      hub.position.copy(pivotPos);
+      hoseGroup.add(hub);
+
+      // Pivoting boom arm bar from swivel hub -> live hose anchor tip
+      if (pivotPos.distanceTo(tipPos) > 0.02) {
+        const armCurve = new THREE.LineCurve3(pivotPos, tipPos);
+        const armMesh = new THREE.Mesh(
+          new THREE.TubeGeometry(armCurve, 2, 0.015, 8, false),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.7 })
+        );
+        hoseGroup.add(armMesh);
+      }
+
+      // Hose saddle clamp at boom tip
+      const saddle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.04, 0.06),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.4 })
+      );
+      saddle.position.copy(tipPos);
+      hoseGroup.add(saddle);
+    } else if (hoseSpec.system === "xy-trolley" && frame.hose_points_mm.length >= 2) {
+      const tipRaw = frame.hose_points_mm[1];
+      const bridgeZ = hoseSpec.roof_underside_z_mm - 56;
+      // Moving transverse X-bridge gliding along the twin Y-rails at live Y = tipRaw[1]
+      const bridge = new THREE.Mesh(
+        new THREE.BoxGeometry((dims.width_mm - 260) / 1000, 0.026, 0.026),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.65 })
+      );
+      bridge.position.copy(toThree([dims.width_mm / 2, tipRaw[1], bridgeZ]));
+      hoseGroup.add(bridge);
+
+      // Moving trolley carriage gliding along the X-bridge at live (X, Y)
+      const trolley = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.055, 0.07),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.5 })
+      );
+      trolley.position.copy(toThree([tipRaw[0], tipRaw[1], bridgeZ - 12]));
+      hoseGroup.add(trolley);
+    }
+
     const [gx, gy] = frame.gantry_xy_mm;
-    const obsZ = props.evaluation.design.hose.obstacle_top_z_mm;
+    const obsZ = hoseSpec.obstacle_top_z_mm;
     const bootMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.06, 0.06, 0.14, 18),
       new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 })
