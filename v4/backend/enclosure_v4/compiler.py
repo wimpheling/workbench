@@ -851,8 +851,6 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 pivot = (x_l - half, D, leaf_h / 2.0 + 3.0)
                 c_a = (x_l - half - 15.0, D - leaf_a_w / 2.0, leaf_h / 2.0 + 3.0)
                 c_b = (x_l - half - 15.0, D - leaf_a_w - leaf_b_w / 2.0, leaf_h / 2.0 + 3.0)
-                s_a = (30.0, leaf_a_w - 4.0, leaf_h)
-                s_b = (30.0, leaf_b_w - 4.0, leaf_h)
                 hdr_id = "rail-left-top-1" if len(left_top_chain) > 2 else "rail-left-top-0"
                 visual_parts.append(
                     VisualPart(
@@ -881,8 +879,6 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 pivot = (W, y_b + half, leaf_h / 2.0 + 3.0)
                 c_a = (W - leaf_a_w / 2.0, y_b + half + 15.0, leaf_h / 2.0 + 3.0)
                 c_b = (W - leaf_a_w - leaf_b_w / 2.0, y_b + half + 15.0, leaf_h / 2.0 + 3.0)
-                s_a = (leaf_a_w - 4.0, 30.0, leaf_h)
-                s_b = (leaf_b_w - 4.0, 30.0, leaf_h)
                 hdr_id = "rail-back-top-r"
                 visual_parts.append(
                     VisualPart(
@@ -908,36 +904,137 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     onsite_ops=["cut-steel-angle-carrier", "drill-tap-M4-adapter", "bevel-keeper-strips"],
                 )
 
-            visual_parts.append(
-                VisualPart(
-                    id=f"{side}-leaf-a",
-                    name=f"{side} bifold primary leaf",
-                    category="glazing",
-                    assembly=side,
-                    center_mm=c_a,
-                    size_mm=s_a,
-                    color="#67e8f9",
-                    opacity=0.48,
-                    motion_group=f"{side}-a",
-                    catalog_id=side_glz_cat,
-                    mass_kg=round(mass_a, 2),
-                    provenance="datasheet-estimate",
-                    explode_dir=exp_dir,
+            # Build proper 30x30 aluminium perimeter frame + inset PC glazing + hinges + handles + roller carrier
+            for leaf_tag, l_center, l_w, l_color, mg_leaf in [
+                ("leaf-a", c_a, leaf_a_w, "#67e8f9", f"{side}-a"),
+                ("leaf-b", c_b, leaf_b_w, "#38bdf8", f"{side}-b"),
+            ]:
+                # Inset 4 mm polycarbonate pane
+                glz_sz = (4.0, l_w - 60.0, leaf_h - 60.0) if is_left else (l_w - 60.0, 4.0, leaf_h - 60.0)
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-{leaf_tag}",
+                        name=f"{side} bifold {leaf_tag} polycarbonate glazing",
+                        category="glazing",
+                        assembly=side,
+                        center_mm=l_center,
+                        size_mm=glz_sz,
+                        color=l_color,
+                        opacity=0.42,
+                        motion_group=mg_leaf,
+                        catalog_id=side_glz_cat,
+                        mass_kg=round(mass_a if leaf_tag == "leaf-a" else mass_b, 2),
+                        provenance="datasheet-estimate",
+                        explode_dir=exp_dir,
+                    )
                 )
+                # 4 perimeter 30x30 aluminium extrusions
+                if is_left:
+                    frame_segs = [
+                        ("stile-1", (l_center[0], l_center[1] + l_w / 2.0 - 15.0, l_center[2]), (30.0, 30.0, leaf_h)),
+                        ("stile-2", (l_center[0], l_center[1] - l_w / 2.0 + 15.0, l_center[2]), (30.0, 30.0, leaf_h)),
+                        ("rail-top", (l_center[0], l_center[1], l_center[2] + leaf_h / 2.0 - 15.0), (30.0, l_w - 60.0, 30.0)),
+                        ("rail-bot", (l_center[0], l_center[1], l_center[2] - leaf_h / 2.0 + 15.0), (30.0, l_w - 60.0, 30.0)),
+                    ]
+                    handle_c = (l_center[0] - 28.0, l_center[1], l_center[2])
+                    handle_sz = (36.0, 18.0, 108.0)
+                else:
+                    frame_segs = [
+                        ("stile-1", (l_center[0] + l_w / 2.0 - 15.0, l_center[1], l_center[2]), (30.0, 30.0, leaf_h)),
+                        ("stile-2", (l_center[0] - l_w / 2.0 + 15.0, l_center[1], l_center[2]), (30.0, 30.0, leaf_h)),
+                        ("rail-top", (l_center[0], l_center[1], l_center[2] + leaf_h / 2.0 - 15.0), (l_w - 60.0, 30.0, 30.0)),
+                        ("rail-bot", (l_center[0], l_center[1], l_center[2] - leaf_h / 2.0 + 15.0), (l_w - 60.0, 30.0, 30.0)),
+                    ]
+                    handle_c = (l_center[0], l_center[1] + 28.0, l_center[2])
+                    handle_sz = (18.0, 36.0, 108.0)
+                for seg_name, seg_c, seg_sz in frame_segs:
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-{leaf_tag}-{seg_name}",
+                            name=f"{side} {leaf_tag} {seg_name}",
+                            category="extrusion",
+                            assembly=side,
+                            center_mm=seg_c,
+                            size_mm=seg_sz,
+                            color="#cbd5e1",
+                            motion_group=mg_leaf,
+                            catalog_id="AST03003004",
+                            mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
+                            provenance="verified-spec",
+                            explode_dir=exp_dir,
+                        )
+                    )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-{leaf_tag}-handle",
+                        name=f"{side} {leaf_tag} GHD9008B handle",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=handle_c,
+                        size_mm=handle_sz,
+                        color="#0f172a",
+                        motion_group=mg_leaf,
+                        catalog_id="MAG-LATCH-KIT",
+                        mass_kg=0.05,
+                        provenance="datasheet-estimate",
+                        explode_dir=exp_dir,
+                    )
+                )
+            # Frame hinges + interleaf hinges + overhead steel roller carrier on leaf-b
+            for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-frame-hinge-{hidx}",
+                        name=f"{hinge_spec.name} ({side} frame)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=(pivot[0], pivot[1], hz),
+                        size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
+                        color=hinge_color,
+                        catalog_id=hinge_cat,
+                        mass_kg=hinge_spec.mass_kg,
+                        provenance=hinge_spec.provenance,
+                        explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
+                    )
+                )
+                inter_c = (
+                    (c_a[0] - 16.0, pivot[1] - leaf_a_w, hz)
+                    if is_left
+                    else (pivot[0] - leaf_a_w, c_a[1] + 16.0, hz)
+                )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-inter-hinge-{hidx}",
+                        name=f"{hinge_spec.name} ({side} interleaf)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=inter_c,
+                        size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
+                        color=hinge_color,
+                        motion_group=f"{side}-a",
+                        catalog_id=hinge_cat,
+                        mass_kg=hinge_spec.mass_kg,
+                        provenance=hinge_spec.provenance,
+                        explode_dir=exp_dir,
+                    )
+                )
+            carrier_c = (
+                (c_b[0] + 15.0, c_b[1] - leaf_b_w / 2.0 + 25.0, leaf_h + 18.0)
+                if is_left
+                else (c_b[0] - leaf_b_w / 2.0 + 25.0, c_b[1] - 15.0, leaf_h + 18.0)
             )
             visual_parts.append(
                 VisualPart(
-                    id=f"{side}-leaf-b",
-                    name=f"{side} bifold secondary leaf",
-                    category="glazing",
+                    id=f"{side}-roller-carrier",
+                    name=f"{side} steel angle carrier + GN753.1 roller",
+                    category="hardware",
                     assembly=side,
-                    center_mm=c_b,
-                    size_mm=s_b,
-                    color="#38bdf8",
-                    opacity=0.48,
+                    center_mm=carrier_c,
+                    size_mm=(45.0, 32.0, 42.0) if is_left else (32.0, 45.0, 42.0),
+                    color="#f59e0b",
                     motion_group=f"{side}-b",
-                    catalog_id=side_glz_cat,
-                    mass_kg=round(mass_b, 2),
+                    catalog_id="BIFOLD-TRACK-KIT",
+                    mass_kg=0.35,
                     provenance="datasheet-estimate",
                     explode_dir=exp_dir,
                 )
@@ -978,25 +1075,76 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             if is_left:
                 pivot = (x_l - half, y_left_mid + half, leaf_h / 2.0 + 6.0)
                 center = (x_l - half - 15.0, y_left_mid + half + leaf_w / 2.0 + 4.0, leaf_h / 2.0 + 6.0)
-                size = (30.0, leaf_w, leaf_h)
             else:
                 pivot = (x_back_mid + half, y_b + half, leaf_h / 2.0 + 6.0)
                 center = (x_back_mid + half + leaf_w / 2.0 + 4.0, y_b + half + 15.0, leaf_h / 2.0 + 6.0)
-                size = (leaf_w, 30.0, leaf_h)
 
+            # Proper 30x30 aluminium perimeter door frame + inset 4 mm polycarbonate glazing + hinges + U-handle
+            glz_sz = (4.0, leaf_w - 60.0, leaf_h - 60.0) if is_left else (leaf_w - 60.0, 4.0, leaf_h - 60.0)
             add_panel(
                 f"{side}-swing-leaf",
-                f"{side.replace('-', ' ').title()} simple swing door (PC 4mm)",
+                f"{side.replace('-', ' ').title()} swing door glazing (PC 4mm)",
                 side_glz_cat,
                 center,
-                size,
+                glz_sz,
                 "x" if is_left else "y",
                 side,
                 color="#34d399",
-                opacity=0.45,
+                opacity=0.42,
                 motion_group=f"{side}-a",
                 category="glazing",
                 explode_dir=exp_dir,
+            )
+            if is_left:
+                sw_segs = [
+                    ("stile-hinge", (center[0], center[1] - leaf_w / 2.0 + 15.0, center[2]), (30.0, 30.0, leaf_h)),
+                    ("stile-latch", (center[0], center[1] + leaf_w / 2.0 - 15.0, center[2]), (30.0, 30.0, leaf_h)),
+                    ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (30.0, leaf_w - 60.0, 30.0)),
+                    ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (30.0, leaf_w - 60.0, 30.0)),
+                ]
+                sw_handle_c = (center[0] - 28.0, center[1] + leaf_w / 2.0 - 38.0, center[2])
+                sw_handle_sz = (36.0, 18.0, 115.0)
+            else:
+                sw_segs = [
+                    ("stile-hinge", (center[0] - leaf_w / 2.0 + 15.0, center[1], center[2]), (30.0, 30.0, leaf_h)),
+                    ("stile-latch", (center[0] + leaf_w / 2.0 - 15.0, center[1], center[2]), (30.0, 30.0, leaf_h)),
+                    ("rail-top", (center[0], center[1], center[2] + leaf_h / 2.0 - 15.0), (leaf_w - 60.0, 30.0, 30.0)),
+                    ("rail-bot", (center[0], center[1], center[2] - leaf_h / 2.0 + 15.0), (leaf_w - 60.0, 30.0, 30.0)),
+                ]
+                sw_handle_c = (center[0] + leaf_w / 2.0 - 38.0, center[1] + 28.0, center[2])
+                sw_handle_sz = (18.0, 36.0, 115.0)
+            for seg_name, seg_c, seg_sz in sw_segs:
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-{seg_name}",
+                        name=f"{side} door {seg_name}",
+                        category="extrusion",
+                        assembly=side,
+                        center_mm=seg_c,
+                        size_mm=seg_sz,
+                        color="#cbd5e1",
+                        motion_group=f"{side}-a",
+                        catalog_id="AST03003004",
+                        mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
+                        provenance="verified-spec",
+                        explode_dir=exp_dir,
+                    )
+                )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-handle",
+                    name=f"{side} door U-handle + magnetic catch",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=sw_handle_c,
+                    size_mm=sw_handle_sz,
+                    color="#0f172a",
+                    motion_group=f"{side}-a",
+                    catalog_id="MAG-LATCH-KIT",
+                    mass_kg=0.14,
+                    provenance="assumed",
+                    explode_dir=exp_dir,
+                )
             )
             for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
                 visual_parts.append(
@@ -1084,6 +1232,50 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                             explode_dir=exp_dir,
                         )
                     )
+            # Bottom resting U-channel ledge (bolted to bottom rail — supports panel weight automatically)
+            ledge_c = (
+                (x_l - half - 8.0, center[1], z_bot + 5.0)
+                if is_left
+                else (center[0], y_b + half + 8.0, z_bot + 5.0)
+            )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-bottom-ledge",
+                    name=f"{side} bottom drop-in resting channel (supports panel weight)",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=ledge_c,
+                    size_mm=(20.0, panel_w - 20.0, 22.0) if is_left else (panel_w - 20.0, 20.0, 22.0),
+                    color="#64748b",
+                    catalog_id="TOGGLE-CLAMP-KIT",
+                    mass_kg=0.45,
+                    provenance="assumed",
+                    explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
+                )
+            )
+            # Two grab handles on lift-off panel so operator can lift it off cleanly
+            for gsign in (-1, 1):
+                hc = (
+                    (center[0] - 20.0, center[1] + gsign * (panel_w * 0.28), H * 0.5)
+                    if is_left
+                    else (center[0] + gsign * (panel_w * 0.28), center[1] + 20.0, H * 0.5)
+                )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-grab-handle-{gsign}",
+                        name=f"{side} lift-off grab handle",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=hc,
+                        size_mm=(32.0, 18.0, 110.0) if is_left else (18.0, 32.0, 110.0),
+                        color="#0f172a",
+                        motion_group=f"{side}-a",
+                        catalog_id="MAG-LATCH-KIT",
+                        mass_kg=0.07,
+                        provenance="assumed",
+                        explode_dir=exp_dir,
+                    )
+                )
             doors.append(
                 DoorMechanism(
                     id=side,

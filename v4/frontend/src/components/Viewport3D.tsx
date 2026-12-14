@@ -430,15 +430,15 @@ export default function Viewport3D(props: Viewport3DProps) {
     const cz = -dims.depth_mm / 2000;
     controls.target.set(cx, cy, cz);
     if (presetId === "front") {
-      camera.position.set(cx, cy + 0.1, 2.75);
+      camera.position.set(cx, cy + 0.12, 2.95);
     } else if (presetId === "left") {
-      camera.position.set(-2.55, cy + 0.25, cz);
+      camera.position.set(-3.15, cy + 0.3, cz);
     } else if (presetId === "back") {
-      camera.position.set(cx, cy + 0.2, cz - 2.65);
+      camera.position.set(cx, cy + 0.25, cz - 3.15);
     } else if (presetId === "top") {
-      camera.position.set(cx, 3.8, cz + 0.01);
+      camera.position.set(cx, 3.9, cz + 0.01);
     } else {
-      camera.position.set(cx - 2.1, cy + 1.5, 2.35);
+      camera.position.set(cx - 2.15, cy + 1.5, 2.4);
     }
     controls.update();
   }

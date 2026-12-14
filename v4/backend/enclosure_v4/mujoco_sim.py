@@ -611,7 +611,8 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport) -> MujocoReport:
                     note=f"Tool-free lift-off panel ({d.leaf_mass_kg:.1f} kg, {lift_n:.0f} N lift, zero swing space).",
                 )
             )
-            door_trajs_a[d.id] = [(i * 0.1, 0.0) for i in range(20)]
+            # Animate lift-off panel pulling cleanly outward (0 -> 100%) during Play Doors
+            door_trajs_a[d.id] = [(round(i * 0.1, 2), round((i / 19.0) * 100.0, 1)) for i in range(20)]
         elif d.mechanism == "bifold-track":
             res, traj = _sim_bifold_door(d, sag)
             door_tests.append(res)
