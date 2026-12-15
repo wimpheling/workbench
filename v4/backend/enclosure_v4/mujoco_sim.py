@@ -449,8 +449,8 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
         </body>
       </worldbody>
       <equality>
-        <weld site1="anchor_site" site2="root_site" solref="0.006 1" solimp="0.95 0.99 0.001"/>
-        <connect site1="hose_tip" site2="boot_site" solref="0.006 1" solimp="0.95 0.99 0.001"/>
+        <weld site1="anchor_site" site2="root_site" solref="0.008 1" solimp="0.95 0.99 0.001"/>
+        <connect site1="hose_tip" site2="boot_site" solref="0.008 1" solimp="0.95 0.99 0.001"/>
       </equality>
     </mujoco>
     """
@@ -474,25 +474,31 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
         (W_m / 2, D_m / 2),
     ]
 
-    # Constant-length 2-link articulated overhead boom arm (L1 = L2 = 540 mm, total reach 1060 mm)
-    boom_max_reach = 1.06
+    # Constant-length 2-link articulated overhead boom arm bolted directly to roof beam T-slot
+    piv_x = hose.boom_pivot_xy_mm[0] / 1000.0 if hose.boom_pivot_xy_mm != (0.0, 0.0) else entry_x
+    piv_y = hose.boom_pivot_xy_mm[1] / 1000.0 if hose.boom_pivot_xy_mm != (0.0, 0.0) else entry_y
+    boom_max_reach = max(0.5, (2.0 * hose.boom_link_length_mm - 20.0) / 1000.0)
 
     def _anchor_for(gx: float, gy: float) -> tuple[float, float]:
         if hose.system == "straight-placeholder":
             return entry_x, entry_y
         if hose.system == "overhead-boom":
-            dx, dy = gx - entry_x, gy - entry_y
+            dx, dy = gx - piv_x, gy - piv_y
             dist = math.hypot(dx, dy)
             reach = min(dist, boom_max_reach)
             return (
-                entry_x + (dx / dist * reach if dist > 1e-4 else 0.0),
-                entry_y + (dy / dist * reach if dist > 1e-4 else 0.0),
+                piv_x + (dx / dist * reach if dist > 1e-4 else 0.0),
+                piv_y + (dy / dist * reach if dist > 1e-4 else 0.0),
             )
         return (gx, gy)
 
     ax0, ay0 = _anchor_for(W_m / 2, D_m / 2)
     data.mocap_pos[anchor_mocap] = [ax0, ay0, anchor_z]
     data.mocap_pos[boot_mocap] = [W_m / 2, D_m / 2, boot_z]
+    # Small initial lateral perturbation breaks unstable straight-vertical column symmetry at t=0
+    if model.nq > 9:
+        data.qpos[7] = 0.12
+        data.qpos[8] = 0.08
     for _ in range(180):
         mujoco.mj_step(model, data)
 
@@ -501,7 +507,7 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     max_bend_deg = 0.0
     min_clearance_mm = headroom_margin
     total_steps = 200
-    substeps = 8
+    substeps = 10
 
     for step in range(total_steps):
         u = step / max(1, total_steps - 1)

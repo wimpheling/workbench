@@ -575,73 +575,128 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 explode_dir=(0.0, 0.0, 110.0),
             )
 
-    # Visual corner brackets / steel L-gusset plates at the 8 primary frame corners
-    # Seated flush inside the clear corner pockets (0.0 mm extrusion overlap!)
+    # Flush-seated 90° structural corner brackets & T-joint gussets at EVERY primary frame joint:
+    # Each bracket sits cleanly inside the real 90° T-slot pocket touching BOTH mating extrusions
+    # (0.1 mm clearance -> zero floating parts AND zero AABB interpenetration!).
     corner_hw_spec = JOINTS[corner_hw_id]
     gusset_color = "#f59e0b" if corner_hw_id == "CJP3030L" else "#cbd5e1"
-    v_gusset_span = 68.0 if corner_hw_id == "CJP3030L" else 34.0
-    v_gusset_t = 6.0
+    b_leg = 40.0 if corner_hw_id in ("CJP3030L", "CBR4040") else 32.0
     post_y_front_inner = -p + post_prof.height_mm
     post_y_rear_inner = D + p - post_prof.height_mm
-    for cname, sx_s, sy_s, sz_s in [
-        ("FL-T", 1, 1, -1),
-        ("FR-T", -1, 1, -1),
-        ("RL-T", 1, -1, -1),
-        ("RR-T", -1, -1, -1),
-        ("FL-B", 1, 1, 1),
-        ("FR-B", -1, 1, 1),
-        ("RL-B", 1, -1, 1),
-        ("RR-B", -1, -1, 1),
-    ]:
-        gx = (v_gusset_t / 2.0 + 1.0) if sx_s == 1 else (W - v_gusset_t / 2.0 - 1.0)
-        gy = (
-            (post_y_front_inner + v_gusset_span / 2.0 + 2.0)
-            if sy_s == 1
-            else (post_y_rear_inner - v_gusset_span / 2.0 - 2.0)
-        )
-        gz = (
-            (side_hdr_z_bot - v_gusset_span / 2.0 - 8.0)
-            if sz_s == -1
-            else (z_frame_bot_inner + v_gusset_span / 2.0 + 2.0)
-        )
-        # Vertical inner-face corner L-gusset / bracket
+    top_pocket_z0 = max(front_hdr_z_bot, side_hdr_z_bot) + 2.0
+    top_pocket_z1 = z_frame_top_outer - 2.0
+    top_pocket_h = max(18.0, top_pocket_z1 - top_pocket_z0)
+    top_pocket_zc = (top_pocket_z0 + top_pocket_z1) / 2.0
+    bot_pocket_z0 = -bot_rail_h + 2.0
+    bot_pocket_z1 = -2.0
+    bot_pocket_h = max(18.0, bot_pocket_z1 - bot_pocket_z0)
+    bot_pocket_zc = (bot_pocket_z0 + bot_pocket_z1) / 2.0
+
+    # 1) 4 Top + 4 Bottom horizontal perimeter corner brackets (physically join front/back <-> left/right rails)
+    for cname, sx_s, sy_s in [("fl", 1, 1), ("fr", -1, 1), ("rl", 1, -1), ("rr", -1, -1)]:
+        hx = (b_leg / 2.0 + 0.1) if sx_s == 1 else (W - b_leg / 2.0 - 0.1)
+        hy = (b_leg / 2.0 + 0.1) if sy_s == 1 else (D - b_leg / 2.0 - 0.1)
         visual_parts.append(
             VisualPart(
-                id=f"hw-corner-{cname.lower()}",
-                name=f"{corner_hw_spec.name} ({cname})",
+                id=f"hw-top-corner-{cname}",
+                name=f"Top perimeter 90° corner bracket ({cname.upper()}) — joins front/back & side rails",
                 category="hardware",
                 assembly="joinery",
-                center_mm=(gx, gy, gz),
-                size_mm=(v_gusset_t, v_gusset_span, v_gusset_span),
+                center_mm=(hx, hy, top_pocket_zc),
+                size_mm=(b_leg, b_leg, top_pocket_h),
                 color=gusset_color,
                 catalog_id=corner_hw_id,
                 mass_kg=corner_hw_spec.mass_kg,
                 provenance=corner_hw_spec.provenance,
-                explode_dir=(sx_s * -40.0, sy_s * -60.0, sz_s * -40.0),
+                explode_dir=(sx_s * -35.0, sy_s * -35.0, 60.0),
             )
         )
-        # Top horizontal roof-plane corner gusset plate seated flush beneath top rails
-        if corner_hw_id in ("CJP3030L", "CBR4040") and cname.endswith("-T"):
-            rg_span = 80.0
-            rg_x = (rg_span / 2.0 + 2.0) if sx_s == 1 else (W - rg_span / 2.0 - 2.0)
-            rg_y = (
-                (post_y_front_inner + rg_span / 2.0 + 2.0)
-                if sy_s == 1
-                else (post_y_rear_inner - rg_span / 2.0 - 2.0)
+        visual_parts.append(
+            VisualPart(
+                id=f"hw-bot-corner-{cname}",
+                name=f"Bottom perimeter 90° corner bracket ({cname.upper()}) — joins bottom rails",
+                category="hardware",
+                assembly="joinery",
+                center_mm=(hx, hy, bot_pocket_zc),
+                size_mm=(b_leg, b_leg, bot_pocket_h),
+                color=gusset_color,
+                catalog_id=corner_hw_id,
+                mass_kg=corner_hw_spec.mass_kg,
+                provenance=corner_hw_spec.provenance,
+                explode_dir=(sx_s * -35.0, sy_s * -35.0, -50.0),
             )
+        )
+
+    # 2) 8 Vertical corner-post brackets (join all 4 corner posts flush to top & bottom side rails)
+    for cname, sx_s, sy_s in [("fl", 1, 1), ("fr", -1, 1), ("rl", 1, -1), ("rr", -1, -1)]:
+        vx = x_l if sx_s == 1 else x_r
+        vy = (
+            (post_y_front_inner + b_leg / 2.0 + 0.1)
+            if sy_s == 1
+            else (post_y_rear_inner - b_leg / 2.0 - 0.1)
+        )
+        for vtag, vz, ez in (
+            ("t", side_hdr_z_bot - b_leg / 2.0 - 0.1, 45.0),
+            ("b", z_frame_bot_inner + b_leg / 2.0 + 0.1, -45.0),
+        ):
             visual_parts.append(
                 VisualPart(
-                    id=f"hw-roof-gusset-{cname.lower()}",
-                    name=f"Horizontal roof corner gusset ({cname})",
+                    id=f"hw-post-{cname}-{vtag}",
+                    name=f"Vertical post-to-rail 90° bracket ({cname.upper()}-{vtag.upper()})",
                     category="hardware",
                     assembly="joinery",
-                    center_mm=(rg_x, rg_y, side_hdr_z_bot - 3.5),
-                    size_mm=(rg_span, rg_span, 5.0),
+                    center_mm=(vx, vy, vz),
+                    size_mm=(p - 4.0, b_leg, b_leg),
                     color=gusset_color,
                     catalog_id=corner_hw_id,
                     mass_kg=corner_hw_spec.mass_kg,
                     provenance=corner_hw_spec.provenance,
-                    explode_dir=(0.0, 0.0, 80.0),
+                    explode_dir=(sx_s * -30.0, sy_s * -30.0, ez),
+                )
+            )
+
+    # 3) Midpost T-joint brackets (join left/right/back midposts flush to top & bottom rails)
+    m_leg = 34.0
+    for mname, mx, my, m_sz in [
+        ("left-mid", x_l, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg)),
+        ("right-mid", x_r, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg)),
+        ("back-mid", x_back_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, y_b, (m_leg, p - 4.0, m_leg)),
+    ]:
+        for vtag, vz in (("t", side_hdr_z_bot - m_leg / 2.0 - 0.1), ("b", z_frame_bot_inner + m_leg / 2.0 + 0.1)):
+            visual_parts.append(
+                VisualPart(
+                    id=f"hw-midpost-{mname}-{vtag}",
+                    name=f"Midpost 90° T-bracket ({mname} {vtag})",
+                    category="hardware",
+                    assembly="joinery",
+                    center_mm=(mx, my, vz),
+                    size_mm=m_sz,
+                    color=gusset_color,
+                    catalog_id=corner_hw_id,
+                    mass_kg=corner_hw_spec.mass_kg,
+                    provenance=corner_hw_spec.provenance,
+                    explode_dir=(0.0, 0.0, 40.0 if vtag == "t" else -40.0),
+                )
+            )
+
+    # 4) Roof crossbar end brackets (join roof crossbar(s) flush to left & right top rails)
+    rb_z_c = z_frame_top_outer - roof_bar_z_h / 2.0
+    rb_h = max(18.0, roof_bar_z_h - 4.0)
+    for idx, (_nl, _nm, _nr, ry) in enumerate(roof_bar_nodes):
+        for rside, rx in (("l", m_leg / 2.0 + 0.1), ("r", W - m_leg / 2.0 - 0.1)):
+            visual_parts.append(
+                VisualPart(
+                    id=f"hw-roofbar-{idx}-{rside}",
+                    name=f"Roof crossbar {idx+1} 90° end bracket ({rside.upper()})",
+                    category="hardware",
+                    assembly="joinery",
+                    center_mm=(rx, ry + roof_bar_y_w / 2.0 + m_leg / 2.0 + 0.1, rb_z_c),
+                    size_mm=(m_leg, m_leg, rb_h),
+                    color=gusset_color,
+                    catalog_id="CBR3030",
+                    mass_kg=JOINTS["CBR3030"].mass_kg,
+                    provenance=JOINTS["CBR3030"].provenance,
+                    explode_dir=(0.0, 0.0, 90.0),
                 )
             )
 
@@ -762,8 +817,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
     )
 
-    # Left fixed front bay (stops cleanly 2 mm before left-rear door opening)
-    lf_y0, lf_y1 = -p, y_left_mid + half - 2.0
+    # Left fixed front bay (stops at left-midpost centreline so opening half of midpost stays bare aluminum for latches/hinges)
+    lf_y0, lf_y1 = -p, y_left_mid - 1.0
     add_panel(
         "wall-left-front",
         "Left fixed wall (front half)",
@@ -778,8 +833,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         explode_dir=(-240.0, 0.0, 0.0),
     )
 
-    # Back fixed left bay (carries Shapeoko controller + STOP pendant cradle; stops cleanly before opening)
-    bl_x0, bl_x1 = -p, x_back_mid + half - 2.0
+    # Back fixed left bay (stops at back-midpost centreline so opening half of midpost stays bare aluminum for latches/hinges)
+    bl_x0, bl_x1 = -p, x_back_mid - 1.0
     add_panel(
         "wall-back-left",
         "Back fixed wall (controller & STOP mount)",
@@ -1083,9 +1138,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 c_a = (-p - 17.0, D - 2.0 - leaf_a_w / 2.0, bf_z_c)
                 c_b = (-p - 17.0, D - 2.0 - leaf_a_w - leaf_b_w / 2.0, bf_z_c)
                 hdr_id = "rail-left-top-1" if len(left_top_chain) > 2 else "rail-left-top-0"
-                # Track cleanly between left-midpost & rear-left post under rail-left-top
+                # Track cleanly between left-midpost & vertical corner bracket at rear-left post
                 tr_y0 = y_left_mid + post_prof.height_mm / 2.0 + 2.0
-                tr_y1 = post_y_rear_inner - 2.0
+                tr_y1 = post_y_rear_inner - b_leg - 2.0
                 visual_parts.append(
                     VisualPart(
                         id=f"{side}-printed-track",
@@ -1643,25 +1698,52 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(exp_dir[0] * 0.4, exp_dir[1] * 0.4, 0.0),
                 )
             )
+            # 4 Frame-mounted overlapping turn-button clamps (zero Lexan holes!):
+            # Post standoff base bolts into bare aluminum T-slot on post-left-mid/post-rl (or post-back-mid/post-rr);
+            # rotating cam tongue bridges from that aluminum post 20 mm over the outer face of the Lexan edge!
             for lidx, lz in enumerate((160.0, side_hdr_z_bot - 100.0)):
                 for sign_s in (-1, 1):
-                    lc = (
-                        (center[0] - 11.0, center[1] + sign_s * (panel_w * 0.44), lz)
-                        if is_left
-                        else (center[0] + sign_s * (panel_w * 0.44), center[1] + 11.0, lz)
+                    if is_left:
+                        seam_y = (y_left_mid + half) if sign_s == -1 else D
+                        post_y = (y_left_mid + half - 7.5) if sign_s == -1 else (D + 9.0)
+                        base_c = (-p - 3.3, post_y, lz)
+                        base_sz = (6.4, 13.0, 18.0)
+                        arm_c = (-p - 11.2, seam_y + sign_s * -1.0, lz)
+                        arm_sz = (9.0, 32.0, 18.0)
+                    else:
+                        seam_x = (x_back_mid + half) if sign_s == -1 else W
+                        post_x = (x_back_mid + half - 7.5) if sign_s == -1 else (W + 9.0)
+                        base_c = (post_x, D + p + 3.3, lz)
+                        base_sz = (13.0, 6.4, 18.0)
+                        arm_c = (seam_x + sign_s * -1.0, D + p + 11.2, lz)
+                        arm_sz = (32.0, 9.0, 18.0)
+                    visual_parts.append(
+                        VisualPart(
+                            id=f"{side}-turnbutton-base-{lidx}-{sign_s}",
+                            name="Turn-button T-slot mounting boss (bolted to aluminum post)",
+                            category="hardware",
+                            assembly=side,
+                            center_mm=base_c,
+                            size_mm=base_sz,
+                            color="#334155",
+                            catalog_id="TOGGLE-CLAMP-KIT",
+                            mass_kg=0.035,
+                            provenance="datasheet-estimate",
+                            explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
+                        )
                     )
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-turnbutton-{lidx}-{sign_s}",
-                            name="Frame-mounted overlapping turn-button clamp (zero Lexan holes)",
+                            name="Frame-mounted overlapping turn-button cam lever (bridges aluminum post over Lexan edge)",
                             category="hardware",
                             assembly=side,
-                            center_mm=lc,
-                            size_mm=(16.0, 34.0, 18.0) if is_left else (34.0, 16.0, 18.0),
+                            center_mm=arm_c,
+                            size_mm=arm_sz,
                             color="#f59e0b",
                             catalog_id="TOGGLE-CLAMP-KIT",
-                            mass_kg=0.075,
-                            provenance="assumed",
+                            mass_kg=0.04,
+                            provenance="datasheet-estimate",
                             explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
                         )
                     )
@@ -1892,15 +1974,31 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 30.0
         est_len = 3300.0
 
-    # Place roof hose entry cleanly inside an open roof bay — NEVER through a roof metal beam!
-    # Without a longitudinal centre divider, position swivel near (0.46W, 0.62D) so a constant-length
-    # 2-link articulated boom (L1=L2=540 mm) reaches 100% of the 4x4 bed with zero wall collisions!
+    # Mount the 2-link boom swivel directly onto the underside T-slots of the stout central roof beam
+    # (zero roof plywood bending!) while keeping the hose bulkhead hole cleanly beside the beam in the
+    # open roof panel bay (passes HOS-03 >= 20 mm edge-to-edge beam clearance).
     has_mid_beam = any(abs(ry - D / 2.0) < 80.0 for ry in roof_ys)
     has_centre_divider = variant.roof_style in ("six-panel-bolted", "four-panel-clamped")
-    if has_centre_divider:
-        roof_entry = (W * 0.25, D * 0.74 if has_mid_beam else D * 0.5)
+    if has_mid_beam:
+        beam_pivot_y = roof_ys[0]
+        boom_pivot = (W * 0.50, beam_pivot_y)
+        boom_link_len = 460.0
+        roof_entry = (
+            (W * 0.50 - 95.0, beam_pivot_y + 95.0)
+            if has_centre_divider
+            else (W * 0.50, beam_pivot_y + 95.0)
+        )
     else:
-        roof_entry = (W * 0.46, D * 0.62 if has_mid_beam else D * 0.5)
+        # Two-beam roof (D/3 & 2D/3): bolt swivel directly under rear crossbar roof-bar-1;
+        # hose bulkhead sits cleanly in the middle open bay (Y = 0.5*D).
+        beam_pivot_y = roof_ys[-1]
+        boom_pivot = (W * 0.50, beam_pivot_y)
+        boom_link_len = 520.0
+        roof_entry = (
+            (W * 0.25, D * 0.50)
+            if (has_centre_divider or variant.hose_system == "straight-placeholder")
+            else (W * 0.50, D * 0.50)
+        )
 
     # Measure exact edge-to-edge clearance from bulkhead outer radius to every roof beam
     bulkhead_rad = (dims.hose_od_mm + 24.0) / 2.0
@@ -1924,6 +2022,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     hose = HoseRouteSpec(
         system=variant.hose_system,
         roof_entry_xy_mm=(round(roof_entry[0], 1), round(roof_entry[1], 1)),
+        boom_pivot_xy_mm=(round(boom_pivot[0], 1), round(boom_pivot[1], 1)),
+        boom_link_length_mm=boom_link_len,
         roof_underside_z_mm=roof_underside,
         obstacle_top_z_mm=dims.machine_obstacle_height_mm,
         available_headroom_mm=round(available_headroom, 1),
@@ -1934,6 +2034,26 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         estimated_total_length_mm=est_len,
         bulkhead_beam_clearance_mm=round(min_beam_clr, 1),
     )
+
+    # Physical beam-mounted Häfele/Gedotec 155x155x11 mm steel turntable swivel plate
+    # bolted flush underneath the central roof metal beam (0.5 mm clearance -> 0 collisions)
+    if variant.hose_system == "overhead-boom":
+        visual_parts.append(
+            VisualPart(
+                id="hose-boom-swivel-plate",
+                name="Häfele/Gedotec 155×155 mm steel swivel bearing plate (bolted to roof beam T-slot)",
+                category="hose",
+                assembly="hose",
+                center_mm=(boom_pivot[0], boom_pivot[1], roof_underside - 6.5),
+                size_mm=(155.0, 155.0, 11.0),
+                color="#64748b",
+                motion_group="hose",
+                catalog_id="HOSE-BOOM-KIT",
+                mass_kg=0.72,
+                provenance="datasheet-estimate",
+                explode_dir=(0.0, 0.0, 140.0),
+            )
+        )
 
     visual_parts.append(
         VisualPart(

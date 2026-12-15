@@ -137,6 +137,8 @@ export interface VisualPart {
 export interface HoseRouteSpec {
   system: VariantSpec["hose_system"];
   roof_entry_xy_mm: [number, number];
+  boom_pivot_xy_mm?: [number, number];
+  boom_link_length_mm?: number;
   roof_underside_z_mm: number;
   obstacle_top_z_mm: number;
   available_headroom_mm: number;

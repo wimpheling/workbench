@@ -507,6 +507,29 @@
           "title": "Roof Entry Xy Mm",
           "type": "array"
         },
+        "boom_pivot_xy_mm": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Boom Pivot Xy Mm",
+          "type": "array"
+        },
+        "boom_link_length_mm": {
+          "default": 460.0,
+          "title": "Boom Link Length Mm",
+          "type": "number"
+        },
         "roof_underside_z_mm": {
           "title": "Roof Underside Z Mm",
           "type": "number"

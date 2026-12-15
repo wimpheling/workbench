@@ -436,9 +436,14 @@ export default function Viewport3D(props: Viewport3DProps) {
     const bootSocketMm: [number, number, number] = [gx, gy, obsZ + 30];
 
     if (hoseSpec.system === "overhead-boom" && frame.hose_points_mm.length >= 3) {
-      // Constant-length 2-link articulated folding boom arm (L1 = L2 = 540 mm, zero stretching!)
-      const px = hoseSpec.roof_entry_xy_mm[0];
-      const py = hoseSpec.roof_entry_xy_mm[1];
+      // Beam-mounted constant-length 2-link articulated folding boom arm
+      // Swivel hub bolts directly under the roof beam steel turntable plate (boom_pivot_xy_mm);
+      // roof hose bulkhead sits cleanly beside the beam in the open roof bay (roof_entry_xy_mm).
+      const ex = hoseSpec.roof_entry_xy_mm[0];
+      const ey = hoseSpec.roof_entry_xy_mm[1];
+      const px = hoseSpec.boom_pivot_xy_mm?.[0] ?? ex;
+      const py = hoseSpec.boom_pivot_xy_mm?.[1] ?? ey;
+      const L = hoseSpec.boom_link_length_mm ?? 460.0;
       const roofZ = hoseSpec.roof_underside_z_mm;
       const tipRaw = frame.hose_points_mm[1];
       const tx = tipRaw[0];
@@ -446,7 +451,6 @@ export default function Viewport3D(props: Viewport3DProps) {
       const hoseZ = tipRaw[2];
       const armZ = hoseZ + 28; // rigid boom arm rides cleanly 28 mm above the clipped hose
 
-      const L = 540.0; // constant rigid link length (mm) for both upper arm & forearm
       const dx = tx - px;
       const dy = ty - py;
       const d = Math.max(1.0, Math.hypot(dx, dy));
@@ -464,12 +468,12 @@ export default function Viewport3D(props: Viewport3DProps) {
       const elbowHosePos = toThree([elx, ely, hoseZ]);
       const tipHosePos = toThree([tx, ty, hoseZ]);
 
-      // 1. Ceiling swivel hub (connects roof bulkhead to upper boom arm)
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.056, 16), jointMat);
-      hub.position.copy(hubPos);
+      // 1. Kingpin swivel shaft connecting steel turntable plate under roof beam -> upper boom arm
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.046, 16), jointMat);
+      hub.position.copy(toThree([px, py, (roofZ - 12 + armZ) / 2]));
       hoseGroup.add(hub);
 
-      // 2. Rigid constant-length Upper Arm (L1 = 540 mm) & Forearm (L2 = 540 mm)
+      // 2. Rigid constant-length Upper Arm (L) & Forearm (L) — stacked 20x20 alum square tubes
       for (const [pA, pB] of [
         [hubPos, elbowArmPos],
         [elbowArmPos, tipArmPos],
@@ -483,7 +487,7 @@ export default function Viewport3D(props: Viewport3DProps) {
         }
       }
 
-      // 3. Yellow folding elbow swivel + elbow hose ring + yellow tip saddle clamp
+      // 3. Yellow SKF 608-2RS elbow swivel + elbow hose ring + yellow tip saddle clamp
       const elbowJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.048, 14), jointMat);
       elbowJoint.position.copy(elbowArmPos);
       hoseGroup.add(elbowJoint);
@@ -496,17 +500,18 @@ export default function Viewport3D(props: Viewport3DProps) {
       tipSaddle.position.copy(tipHosePos);
       hoseGroup.add(tipSaddle);
 
-      // 4. Overhead hose run clipped cleanly along the 2-link arm (zero spline overshoot!)
+      // 4. Overhead hose run: roof bulkhead (open bay beside beam) -> swivel guide -> clipped along 2-link arm -> tip saddle
       const boomHosePts = [
-        toThree([px, py, roofZ + 12]),
+        toThree([ex, ey, roofZ + 40]),
+        toThree([ex, ey, hoseZ + 8]),
         toThree([px, py, hoseZ]),
         toThree([(px + elx) / 2, (py + ely) / 2, hoseZ]),
         elbowHosePos,
         toThree([(elx + tx) / 2, (ely + ty) / 2, hoseZ]),
         tipHosePos,
       ];
-      const boomCurve = new THREE.CatmullRomCurve3(boomHosePts, false, "centripetal", 0.2);
-      hoseGroup.add(new THREE.Mesh(new THREE.TubeGeometry(boomCurve, 28, 0.021, 10, false), hoseMat));
+      const boomCurve = new THREE.CatmullRomCurve3(boomHosePts, false, "centripetal", 0.25);
+      hoseGroup.add(new THREE.Mesh(new THREE.TubeGeometry(boomCurve, 32, 0.021, 10, false), hoseMat));
 
       // 5. Flexible MuJoCo vertical drop from yellow tip saddle -> yellow dust boot collar
       const dropPts = frame.hose_points_mm.slice(1).map((p) => toThree(p));

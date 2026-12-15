@@ -266,6 +266,8 @@ class HoseRouteSpec(BaseModel):
 
     system: HoseSystemChoice
     roof_entry_xy_mm: tuple[float, float]
+    boom_pivot_xy_mm: tuple[float, float] = (0.0, 0.0)
+    boom_link_length_mm: float = 460.0
     roof_underside_z_mm: float
     obstacle_top_z_mm: float
     available_headroom_mm: float
