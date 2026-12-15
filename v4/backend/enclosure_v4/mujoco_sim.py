@@ -401,13 +401,13 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     if hose.system == "straight-placeholder":
         internal_len = max(1.15, vert_drop + 0.65)
     elif hose.system == "overhead-boom":
-        internal_len = vert_drop + 0.14
+        internal_len = vert_drop + 0.11
     else:
-        internal_len = vert_drop + 0.10
+        internal_len = vert_drop + 0.11
     seg_len = internal_len / n_seg
-    seg_mass = max(0.04, (internal_len * hose.hose_mass_kg_per_m) / n_seg)
+    seg_mass = max(0.03, (internal_len * hose.hose_mass_kg_per_m) / n_seg)
     seg_rad = hose.hose_od_mm / 2000.0
-    k_bend = max(1.2, hose.hose_bend_stiffness_nm_per_rad)
+    k_bend = max(0.8, hose.hose_bend_stiffness_nm_per_rad * 0.65)
 
     body_open = []
     body_close = []
@@ -415,8 +415,8 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
         pos_str = f"0 0 {-seg_len:.4f}" if i > 0 else "0 0 0"
         body_open.append(
             f'<body name="seg_{i}" pos="{pos_str}">'
-            f'<joint name="jx_{i}" type="hinge" axis="1 0 0" stiffness="{k_bend:.3f}" damping="0.18"/>'
-            f'<joint name="jy_{i}" type="hinge" axis="0 1 0" stiffness="{k_bend:.3f}" damping="0.18"/>'
+            f'<joint name="jx_{i}" type="hinge" axis="1 0 0" stiffness="{k_bend:.3f}" damping="0.10"/>'
+            f'<joint name="jy_{i}" type="hinge" axis="0 1 0" stiffness="{k_bend:.3f}" damping="0.10"/>'
             f'<geom type="capsule" fromto="0 0 0 0 0 {-seg_len:.4f}" size="{seg_rad:.4f}" mass="{seg_mass:.4f}" contype="1" conaffinity="1"/>'
         )
         body_close.append("</body>")
@@ -429,7 +429,7 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     xml = f"""
     <mujoco model="hose_sweep">
       <compiler angle="radian"/>
-      <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast"/>
+      <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
       <worldbody>
         <geom name="machine_top" type="box" size="{dims.machine_width_mm/2000:.3f} {dims.machine_depth_mm/2000:.3f} 0.02"
               pos="{dims.width_mm/2000:.3f} {dims.depth_mm/2000:.3f} {obs_z - 0.02:.4f}" contype="1" conaffinity="1"/>
@@ -449,8 +449,8 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
         </body>
       </worldbody>
       <equality>
-        <weld site1="anchor_site" site2="root_site" solref="0.01 1"/>
-        <connect site1="hose_tip" site2="boot_site" solref="0.03 1" solimp="0.9 0.95 0.005"/>
+        <weld site1="anchor_site" site2="root_site" solref="0.006 1" solimp="0.95 0.99 0.001"/>
+        <connect site1="hose_tip" site2="boot_site" solref="0.006 1" solimp="0.95 0.99 0.001"/>
       </equality>
     </mujoco>
     """
@@ -474,30 +474,34 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
         (W_m / 2, D_m / 2),
     ]
 
+    # Constant-length 2-link articulated overhead boom arm (L1 = L2 = 540 mm, total reach 1060 mm)
+    boom_max_reach = 1.06
+
     def _anchor_for(gx: float, gy: float) -> tuple[float, float]:
         if hose.system == "straight-placeholder":
             return entry_x, entry_y
         if hose.system == "overhead-boom":
             dx, dy = gx - entry_x, gy - entry_y
             dist = math.hypot(dx, dy)
-            reach = min(dist * 0.82, 1.05)
+            reach = min(dist, boom_max_reach)
             return (
                 entry_x + (dx / dist * reach if dist > 1e-4 else 0.0),
                 entry_y + (dy / dist * reach if dist > 1e-4 else 0.0),
             )
-        return (0.94 * gx + 0.06 * entry_x, 0.94 * gy + 0.06 * entry_y)
+        return (gx, gy)
 
     ax0, ay0 = _anchor_for(W_m / 2, D_m / 2)
     data.mocap_pos[anchor_mocap] = [ax0, ay0, anchor_z]
     data.mocap_pos[boot_mocap] = [W_m / 2, D_m / 2, boot_z]
-    for _ in range(50):
+    for _ in range(180):
         mujoco.mj_step(model, data)
 
     frames: list[PhysicsFrame] = []
     peak_drag = 0.0
     max_bend_deg = 0.0
     min_clearance_mm = headroom_margin
-    total_steps = 240
+    total_steps = 200
+    substeps = 8
 
     for step in range(total_steps):
         u = step / max(1, total_steps - 1)
@@ -510,7 +514,8 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
 
         data.mocap_pos[anchor_mocap] = [ax, ay, anchor_z]
         data.mocap_pos[boot_mocap] = [gx, gy, boot_z]
-        mujoco.mj_step(model, data)
+        for _ in range(substeps):
+            mujoco.mj_step(model, data)
 
         span_3d = math.sqrt((ax - gx) ** 2 + (ay - gy) ** 2 + (anchor_z - boot_z) ** 2)
         tip_pos = data.site_xpos[tip_site]
@@ -533,7 +538,7 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
                 ang = math.degrees(math.acos(cos_t))
                 max_bend_deg = max(max_bend_deg, ang)
 
-        if step % 12 == 0:
+        if step % 10 == 0 or step == total_steps - 1:
             hose_pts_mm = [
                 (round(float(p[0] * 1000.0), 1), round(float(p[1] * 1000.0), 1), round(float(p[2] * 1000.0), 1))
                 for p in pts
@@ -545,7 +550,7 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
                 )
             frames.append(
                 PhysicsFrame(
-                    t_s=round(step * model.opt.timestep, 3),
+                    t_s=round(step * substeps * model.opt.timestep, 3),
                     gantry_xy_mm=(round(gx * 1000.0, 1), round(gy * 1000.0, 1)),
                     hose_points_mm=hose_pts_mm,
                     peak_force_n=round(drag_n, 1),

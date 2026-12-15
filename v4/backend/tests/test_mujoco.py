@@ -21,6 +21,13 @@ def test_mujoco_runs_real_engine_and_produces_traces_and_frames():
     assert len(mj.stability_test.stability_frames) == 20
     assert mj.stable
     assert mj.hose_snag_free
+    # Hose tip must stay tightly locked to the moving dust-boot collar (< 15 mm) at every frame
+    boot_z = design.hose.obstacle_top_z_mm + 30.0
+    for fr in mj.hose_test.frames:
+        gx, gy = fr.gantry_xy_mm
+        tx, ty, tz = fr.hose_points_mm[-1]
+        err = ((tx - gx) ** 2 + (ty - gy) ** 2 + (tz - boot_z) ** 2) ** 0.5
+        assert err < 15.0, f"Hose tip lagged {err:.1f} mm behind dust boot at t={fr.t_s}s"
 
     fl = next(d for d in mj.door_tests if d.door_id == "front-left")
     assert fl.achieved_angle_deg >= 92.0

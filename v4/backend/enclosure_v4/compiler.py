@@ -1893,10 +1893,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         est_len = 3300.0
 
     # Place roof hose entry cleanly inside an open roof bay — NEVER through a roof metal beam!
-    # If there is a single middle beam at Y = D/2, place entry in rear-left open bay (Y = 0.74*D).
-    # If there are two beams at D/3 and 2D/3, place entry in the centre of the middle bay (Y = 0.5*D).
+    # Without a longitudinal centre divider, position swivel near (0.46W, 0.62D) so a constant-length
+    # 2-link articulated boom (L1=L2=540 mm) reaches 100% of the 4x4 bed with zero wall collisions!
     has_mid_beam = any(abs(ry - D / 2.0) < 80.0 for ry in roof_ys)
-    roof_entry = (W * 0.25, D * 0.74 if has_mid_beam else D * 0.5)
+    has_centre_divider = variant.roof_style in ("six-panel-bolted", "four-panel-clamped")
+    if has_centre_divider:
+        roof_entry = (W * 0.25, D * 0.74 if has_mid_beam else D * 0.5)
+    else:
+        roof_entry = (W * 0.46, D * 0.62 if has_mid_beam else D * 0.5)
 
     # Measure exact edge-to-edge clearance from bulkhead outer radius to every roof beam
     bulkhead_rad = (dims.hose_od_mm + 24.0) / 2.0
