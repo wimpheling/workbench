@@ -294,12 +294,14 @@ export default function Viewport3D(props: Viewport3DProps) {
           mesh.quaternion.copy(engRotToQuat(rot));
         } else {
           // Preserve authentic vendor STEP proportions
-          if (lookupId === "GN237") {
+          if (lookupId?.startsWith("GN237")) {
             mesh.scale.setScalar(1.65);
           } else if (lookupId === "CBR3030" && Math.max(...vp.size_mm) >= 38) {
             mesh.scale.setScalar(1.22);
           } else if (lookupId === "GN115") {
             mesh.scale.setScalar(0.68);
+          } else if (lookupId === "GN753") {
+            mesh.scale.setScalar(1.25);
           }
           if (vp.rotation_deg && (vp.rotation_deg[0] || vp.rotation_deg[1] || vp.rotation_deg[2])) {
             mesh.quaternion.copy(engRotToQuat(vp.rotation_deg));

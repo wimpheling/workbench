@@ -77,6 +77,32 @@
     "triangles": 2330,
     "bytes": 58076
   },
+  "GN753": {
+    "file": "GN753.bin",
+    "source_step": "v3/backend/enclosure/assets/GN_753.1-22-B5-ZL-1.stp",
+    "kind": "hardware",
+    "size_mm": [
+      7.0,
+      22.0,
+      22.0
+    ],
+    "vertices": 1912,
+    "triangles": 2452,
+    "bytes": 52376
+  },
+  "GN4470": {
+    "file": "GN4470.bin",
+    "source_step": "v3/backend/enclosure/assets/GN_4470-50-C2-L3-SR.step",
+    "kind": "hardware",
+    "size_mm": [
+      50.0,
+      12.0,
+      68.5
+    ],
+    "vertices": 1272,
+    "triangles": 1128,
+    "bytes": 28808
+  },
   "ISO608": {
     "file": "ISO608.bin",
     "source_step": "v4/assets/step/ISO_608_Ball_Bearing.step",
@@ -141,5 +167,57 @@
     "vertices": 2184,
     "triangles": 2000,
     "bytes": 50216
+  },
+  "GN237_NEG": {
+    "file": "GN237_NEG.bin",
+    "source_step": "v4/assets/step/237-ZD-30-30-A-SW.step",
+    "kind": "hinge-leaf",
+    "size_mm": [
+      18.75,
+      7.5,
+      30.0
+    ],
+    "vertices": 914,
+    "triangles": 872,
+    "bytes": 21440
+  },
+  "GN237_POS": {
+    "file": "GN237_POS.bin",
+    "source_step": "v4/assets/step/237-ZD-30-30-A-SW.step",
+    "kind": "hinge-leaf",
+    "size_mm": [
+      18.75,
+      7.5,
+      30.0
+    ],
+    "vertices": 1150,
+    "triangles": 1092,
+    "bytes": 26912
+  },
+  "CFG3030_NEG": {
+    "file": "CFG3030_NEG.bin",
+    "source_step": "v3/backend/enclosure/assets/CFG3030.stp",
+    "kind": "hinge-leaf",
+    "size_mm": [
+      34.96,
+      15.99,
+      36.0
+    ],
+    "vertices": 1220,
+    "triangles": 1494,
+    "bytes": 32576
+  },
+  "CFG3030_POS": {
+    "file": "CFG3030_POS.bin",
+    "source_step": "v3/backend/enclosure/assets/CFG3030.stp",
+    "kind": "hinge-leaf",
+    "size_mm": [
+      34.96,
+      15.99,
+      36.0
+    ],
+    "vertices": 684,
+    "triangles": 668,
+    "bytes": 16232
   }
 }

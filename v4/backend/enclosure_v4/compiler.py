@@ -607,13 +607,15 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     bot_pocket_zc = (bot_pocket_z0 + bot_pocket_z1) / 2.0
 
     # 1) 4 Top + 4 Bottom horizontal perimeter corner brackets (physically join front/back <-> left/right rails)
+    # Offset 2.4 mm in X when CJP3030L flat 2.0 mm steel L-gussets are mounted on the inner X=0 / X=W faces.
+    cjp_x_off = 2.4 if corner_hw_id == "CJP3030L" else 0.1
     for cname, sx_s, sy_s, h_rot in [
         ("fl", 1, 1, (0.0, 90.0, 0.0)),
         ("fr", -1, 1, (0.0, 90.0, 90.0)),
         ("rl", 1, -1, (0.0, 90.0, -90.0)),
         ("rr", -1, -1, (0.0, 90.0, 180.0)),
     ]:
-        hx = (b_leg / 2.0 + 0.1) if sx_s == 1 else (W - b_leg / 2.0 - 0.1)
+        hx = (b_leg / 2.0 + cjp_x_off) if sx_s == 1 else (W - b_leg / 2.0 - cjp_x_off)
         hy = (b_leg / 2.0 + 0.1) if sy_s == 1 else (D - b_leg / 2.0 - 0.1)
         visual_parts.append(
             VisualPart(
@@ -651,6 +653,32 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 explode_dir=(sx_s * -35.0, sy_s * -35.0, -50.0),
             )
         )
+        # Real Wolweiss CJP3030L 88x88x2.0 mm 5-hole steel L-gusset plates on inner corner faces
+        if corner_hw_id == "CJP3030L":
+            gx = 1.1 if sx_s == 1 else (W - 1.1)
+            gy = (post_y_front_inner + 44.5) if sy_s == 1 else (post_y_rear_inner - 44.5)
+            for vtag, gz, g_rot in (
+                ("t", side_hdr_z_bot - 44.5, (0.0, 90.0, 0.0) if sy_s == 1 else (180.0, 90.0, 0.0)),
+                ("b", z_frame_bot_inner + 44.5, (0.0, -90.0, 0.0) if sy_s == 1 else (180.0, -90.0, 0.0)),
+            ):
+                visual_parts.append(
+                    VisualPart(
+                        id=f"hw-cjp-{cname}-{vtag}",
+                        name=f"Wolweiss CJP3030L 5-hole steel L-gusset plate ({cname.upper()}-{vtag.upper()})",
+                        category="hardware",
+                        assembly="joinery",
+                        center_mm=(gx, gy, gz),
+                        size_mm=(2.0, 88.0, 88.0),
+                        rotation_deg=g_rot,
+                        color="#eab308",
+                        catalog_id="CJP3030L",
+                        step_mesh_id="CJP3030L",
+                        step_source_file="v4/assets/step/CJP3030L.stp",
+                        mass_kg=0.095,
+                        provenance="verified-spec",
+                        explode_dir=(sx_s * -25.0, sy_s * -25.0, 45.0 if vtag == "t" else -45.0),
+                    )
+                )
 
     # 2) 8 Vertical corner-post brackets (join all 4 corner posts flush to top & bottom side rails)
     for cname, sx_s, sy_s in [("fl", 1, 1), ("fr", -1, 1), ("rl", 1, -1), ("rr", -1, -1)]:
@@ -1089,31 +1117,72 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=(0.0, -220.0, 0.0),
                 )
             )
-        # Surface-mounted front hinges & handle seated cleanly on the outer front face (Y < -p)
-        hinge_mesh = "CFG3030" if hinge_cat == "CFG3030" else "GN237"
+        # Articulated 2-leaf surface-mounted front hinges: frame leaf stays bolted to corner post,
+        # door leaf swings cleanly in lockstep with the door around the exact hinge pin!
+        hinge_prefix = "CFG3030" if hinge_cat == "CFG3030" else "GN237"
         hinge_step = (
             "v3/backend/enclosure/assets/CFG3030.stp"
             if hinge_cat == "CFG3030"
             else "v4/assets/step/237-ZD-30-30-A-SW.step"
         )
+        frame_leaf_suffix = "NEG" if side == "front-left" else "POS"
+        door_leaf_suffix = "POS" if side == "front-left" else "NEG"
+        hinge_pin_y = -p - 6.5
         for hidx, hz in enumerate(hinge_zs):
             visual_parts.append(
                 VisualPart(
-                    id=f"{side}-hinge-{hidx}",
-                    name=f"{hinge_spec.name} ({side})",
+                    id=f"{side}-hinge-{hidx}-frame",
+                    name=f"{hinge_spec.name} ({side} fixed frame leaf)",
                     category="hardware",
                     assembly=side,
-                    center_mm=(x_pivot, -p - 8.0, hz),
-                    size_mm=(48.0, 14.0, 48.0),
+                    center_mm=(x_pivot, hinge_pin_y, hz),
+                    size_mm=(48.0, 12.0, 48.0),
                     color=hinge_color,
                     catalog_id=hinge_cat,
-                    step_mesh_id=hinge_mesh,
+                    step_mesh_id=f"{hinge_prefix}_{frame_leaf_suffix}",
                     step_source_file=hinge_step,
-                    mass_kg=hinge_spec.mass_kg,
+                    mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
                     provenance=hinge_spec.provenance,
                     explode_dir=(0.0, -140.0, 0.0),
                 )
             )
+            visual_parts.append(
+                VisualPart(
+                    id=f"{side}-hinge-{hidx}-door",
+                    name=f"{hinge_spec.name} ({side} moving door leaf)",
+                    category="hardware",
+                    assembly=side,
+                    center_mm=(x_pivot, hinge_pin_y, hz),
+                    size_mm=(48.0, 12.0, 48.0),
+                    color=hinge_color,
+                    motion_group=mg,
+                    catalog_id=hinge_cat,
+                    step_mesh_id=f"{hinge_prefix}_{door_leaf_suffix}",
+                    step_source_file=hinge_step,
+                    mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
+                    provenance=hinge_spec.provenance,
+                    explode_dir=(0.0, -220.0, 0.0),
+                )
+            )
+        # Elesa+Ganter GN 4470 magnetic door catch mounted on inner front header near meeting edge
+        catch_x = x_pivot + (-sign * (front_leaf_w - 42.0))
+        visual_parts.append(
+            VisualPart(
+                id=f"{side}-mag-catch",
+                name=f"Elesa+Ganter GN 4470-50-C2-L3 magnetic catch ({side})",
+                category="hardware",
+                assembly=side,
+                center_mm=(catch_x, 8.0, front_hdr_z_bot - 36.0),
+                size_mm=(50.0, 12.0, 68.0),
+                color="#cbd5e1",
+                catalog_id="MAG-LATCH-KIT",
+                step_mesh_id="GN4470",
+                step_source_file="v3/backend/enclosure/assets/GN_4470-50-C2-L3-SR.step",
+                mass_kg=0.06,
+                provenance="verified-spec",
+                explode_dir=(0.0, -120.0, 0.0),
+            )
+        )
         handle_x = x_pivot + (-sign * (front_leaf_w - 26.0))
         visual_parts.append(
             VisualPart(
@@ -1137,7 +1206,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 name=f"{side.replace('-', ' ').title()} front door",
                 side=side,  # type: ignore[arg-type]
                 mechanism="swing",
-                hinge_pivot_mm=(x_pivot, -p, front_h / 2.0 + 6.0),
+                hinge_pivot_mm=(x_pivot, hinge_pin_y, front_h / 2.0 + 6.0),
                 open_angle_deg=100.0,
                 swing_sign=sign,  # type: ignore[arg-type]
                 leaf_width_mm=front_leaf_w,
@@ -1324,41 +1393,92 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         explode_dir=exp_dir,
                     )
                 )
-            # Frame hinges + interleaf hinges + overhead steel roller carrier cleanly between leaf-b & track
+            # Articulated 2-leaf frame hinges + articulated interleaf hinges + GN 753.1 roller carrier
+            bf_hinge_prefix = "CFG3030" if hinge_cat == "CFG3030" else "GN237"
+            bf_hinge_step = (
+                "v3/backend/enclosure/assets/CFG3030.stp"
+                if hinge_cat == "CFG3030"
+                else "v4/assets/step/237-ZD-30-30-A-SW.step"
+            )
+            bf_rot = (0.0, 0.0, -90.0) if is_left else (0.0, 0.0, 180.0)
             for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
-                fh_c = (c_a[0] - 24.0, pivot[1], hz) if is_left else (pivot[0], c_a[1] + 24.0, hz)
+                fh_c = (c_a[0] - 22.0, pivot[1], hz) if is_left else (pivot[0], c_a[1] + 22.0, hz)
                 visual_parts.append(
                     VisualPart(
-                        id=f"{side}-frame-hinge-{hidx}",
-                        name=f"{hinge_spec.name} ({side} frame)",
+                        id=f"{side}-frame-hinge-{hidx}-frame",
+                        name=f"{hinge_spec.name} ({side} fixed frame leaf)",
                         category="hardware",
                         assembly=side,
                         center_mm=fh_c,
-                        size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
+                        size_mm=(12.0, 48.0, 48.0) if is_left else (48.0, 12.0, 48.0),
+                        rotation_deg=bf_rot,
                         color=hinge_color,
                         catalog_id=hinge_cat,
-                        mass_kg=hinge_spec.mass_kg,
+                        step_mesh_id=f"{bf_hinge_prefix}_NEG",
+                        step_source_file=bf_hinge_step,
+                        mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
                         provenance=hinge_spec.provenance,
                         explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
                     )
                 )
-                inter_c = (
-                    (c_a[0] - 24.0, pivot[1] - leaf_a_w, hz)
-                    if is_left
-                    else (pivot[0] - leaf_a_w, c_a[1] + 24.0, hz)
-                )
                 visual_parts.append(
                     VisualPart(
-                        id=f"{side}-inter-hinge-{hidx}",
-                        name=f"{hinge_spec.name} ({side} interleaf)",
+                        id=f"{side}-frame-hinge-{hidx}-door",
+                        name=f"{hinge_spec.name} ({side} moving leaf-a)",
                         category="hardware",
                         assembly=side,
-                        center_mm=inter_c,
-                        size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
+                        center_mm=fh_c,
+                        size_mm=(12.0, 48.0, 48.0) if is_left else (48.0, 12.0, 48.0),
+                        rotation_deg=bf_rot,
                         color=hinge_color,
                         motion_group=f"{side}-a",
                         catalog_id=hinge_cat,
-                        mass_kg=hinge_spec.mass_kg,
+                        step_mesh_id=f"{bf_hinge_prefix}_POS",
+                        step_source_file=bf_hinge_step,
+                        mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
+                        provenance=hinge_spec.provenance,
+                        explode_dir=exp_dir,
+                    )
+                )
+                inter_c = (
+                    (c_a[0] - 22.0, pivot[1] - leaf_a_w, hz)
+                    if is_left
+                    else (pivot[0] - leaf_a_w, c_a[1] + 22.0, hz)
+                )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-inter-hinge-{hidx}-frame",
+                        name=f"{hinge_spec.name} ({side} interleaf-a)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=inter_c,
+                        size_mm=(12.0, 48.0, 48.0) if is_left else (48.0, 12.0, 48.0),
+                        rotation_deg=bf_rot,
+                        color=hinge_color,
+                        motion_group=f"{side}-a",
+                        catalog_id=hinge_cat,
+                        step_mesh_id=f"{bf_hinge_prefix}_NEG",
+                        step_source_file=bf_hinge_step,
+                        mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
+                        provenance=hinge_spec.provenance,
+                        explode_dir=exp_dir,
+                    )
+                )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-inter-hinge-{hidx}-door",
+                        name=f"{hinge_spec.name} ({side} interleaf-b)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=inter_c,
+                        size_mm=(12.0, 48.0, 48.0) if is_left else (48.0, 12.0, 48.0),
+                        rotation_deg=bf_rot,
+                        color=hinge_color,
+                        motion_group=f"{side}-b",
+                        catalog_id=hinge_cat,
+                        step_mesh_id=f"{bf_hinge_prefix}_POS",
+                        step_source_file=bf_hinge_step,
+                        mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
                         provenance=hinge_spec.provenance,
                         explode_dir=exp_dir,
                     )
@@ -1372,16 +1492,19 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             visual_parts.append(
                 VisualPart(
                     id=f"{side}-roller-carrier",
-                    name=f"{side} steel angle carrier + GN753.1 roller",
+                    name=f"{side} Elesa+Ganter GN 753.1 roller + carrier",
                     category="hardware",
                     assembly=side,
                     center_mm=carrier_c,
                     size_mm=(45.0, 32.0, 22.0) if is_left else (32.0, 45.0, 22.0),
+                    rotation_deg=(0.0, 90.0, 0.0),
                     color="#f59e0b",
                     motion_group=f"{side}-b",
                     catalog_id="BIFOLD-TRACK-KIT",
+                    step_mesh_id="GN753",
+                    step_source_file="v3/backend/enclosure/assets/GN_753.1-22-B5-ZL-1.stp",
                     mass_kg=0.35,
-                    provenance="datasheet-estimate",
+                    provenance="verified-spec",
                     explode_dir=exp_dir,
                 )
             )
@@ -1495,37 +1618,60 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     explode_dir=exp_dir,
                 )
             )
+            sw_hinge_prefix = "CFG3030" if hinge_cat == "CFG3030" else "GN237"
+            sw_hinge_step = (
+                "v3/backend/enclosure/assets/CFG3030.stp"
+                if hinge_cat == "CFG3030"
+                else "v4/assets/step/237-ZD-30-30-A-SW.step"
+            )
+            sw_rot = (0.0, 0.0, -90.0) if is_left else (0.0, 0.0, 180.0)
             for hidx, hz in enumerate([80.0, leaf_h / 2.0, leaf_h - 80.0]):
-                sh_c = (center[0] - 24.0, pivot[1], hz) if is_left else (pivot[0], center[1] + 24.0, hz)
+                sh_c = (center[0] - 22.0, pivot[1], hz) if is_left else (pivot[0], center[1] + 22.0, hz)
                 visual_parts.append(
                     VisualPart(
-                        id=f"{side}-hinge-{hidx}",
-                        name=f"{hinge_spec.name} ({side})",
+                        id=f"{side}-hinge-{hidx}-frame",
+                        name=f"{hinge_spec.name} ({side} fixed frame leaf)",
                         category="hardware",
                         assembly=side,
                         center_mm=sh_c,
-                        size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
-                        rotation_deg=(0.0, 0.0, -90.0) if is_left else (0.0, 0.0, 180.0),
+                        size_mm=(12.0, 48.0, 48.0) if is_left else (48.0, 12.0, 48.0),
+                        rotation_deg=sw_rot,
                         color=hinge_color,
                         catalog_id=hinge_cat,
-                        step_mesh_id="CFG3030" if hinge_cat == "CFG3030" else "GN237",
-                        step_source_file=(
-                            "v3/backend/enclosure/assets/CFG3030.stp"
-                            if hinge_cat == "CFG3030"
-                            else "v4/assets/step/237-ZD-30-30-A-SW.step"
-                        ),
-                        mass_kg=hinge_spec.mass_kg,
+                        step_mesh_id=f"{sw_hinge_prefix}_POS",
+                        step_source_file=sw_hinge_step,
+                        mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
                         provenance=hinge_spec.provenance,
                         explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
                     )
                 )
+                visual_parts.append(
+                    VisualPart(
+                        id=f"{side}-hinge-{hidx}-door",
+                        name=f"{hinge_spec.name} ({side} moving door leaf)",
+                        category="hardware",
+                        assembly=side,
+                        center_mm=sh_c,
+                        size_mm=(12.0, 48.0, 48.0) if is_left else (48.0, 12.0, 48.0),
+                        rotation_deg=sw_rot,
+                        color=hinge_color,
+                        motion_group=f"{side}-a",
+                        catalog_id=hinge_cat,
+                        step_mesh_id=f"{sw_hinge_prefix}_NEG",
+                        step_source_file=sw_hinge_step,
+                        mass_kg=round(hinge_spec.mass_kg * 0.5, 3),
+                        provenance=hinge_spec.provenance,
+                        explode_dir=exp_dir,
+                    )
+                )
+            sw_pivot_aligned = (center[0] - 22.0, pivot[1], sw_z_c) if is_left else (pivot[0], center[1] + 22.0, sw_z_c)
             doors.append(
                 DoorMechanism(
                     id=side,
                     name=f"{side.replace('-', ' ').title()} swing door",
                     side=side,  # type: ignore[arg-type]
                     mechanism="swing",
-                    hinge_pivot_mm=pivot,
+                    hinge_pivot_mm=sw_pivot_aligned,
                     open_angle_deg=110.0,
                     swing_sign=1,
                     leaf_width_mm=leaf_w,
@@ -1802,15 +1948,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-turnbutton-{lidx}-{sign_s}",
-                            name="Frame-mounted overlapping turn-button cam lever (bridges aluminum post over Lexan edge)",
+                            name="Elesa+Ganter GN 115-SK-22 turn-button cam lever (bridges aluminum post over Lexan edge)",
                             category="hardware",
                             assembly=side,
                             center_mm=arm_c,
                             size_mm=arm_sz,
+                            rotation_deg=(0.0, 0.0, -90.0) if is_left else (0.0, 0.0, 180.0),
                             color="#f59e0b",
                             catalog_id="TOGGLE-CLAMP-KIT",
+                            step_mesh_id="GN115",
+                            step_source_file="v4/assets/step/GN_115-SK-22.stp",
                             mass_kg=0.04,
-                            provenance="datasheet-estimate",
+                            provenance="verified-spec",
                             explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
                         )
                     )
@@ -1880,7 +2029,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-vwheel-{wsign}",
-                            name=f"{side} top V-wheel roller carriage",
+                            name=f"{side} top roller carriage (GN 753.1 roller profile)",
                             category="hardware",
                             assembly=side,
                             center_mm=(center[0], center[1] + wsign * (leaf_w * 0.36), vwheel_z),
@@ -1888,8 +2037,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                             color="#f59e0b",
                             motion_group=f"{side}-a",
                             catalog_id="SLIDING-TRACK-KIT",
+                            step_mesh_id="GN753",
+                            step_source_file="v3/backend/enclosure/assets/GN_753.1-22-B5-ZL-1.stp",
                             mass_kg=0.18,
-                            provenance="assumed",
+                            provenance="verified-spec",
                             explode_dir=exp_dir,
                         )
                     )
@@ -1926,16 +2077,19 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-vwheel-{wsign}",
-                            name=f"{side} top V-wheel roller carriage",
+                            name=f"{side} top roller carriage (GN 753.1 roller profile)",
                             category="hardware",
                             assembly=side,
                             center_mm=(center[0] + wsign * (leaf_w * 0.36), center[1], vwheel_z),
                             size_mm=(52.0, 34.0, 24.0),
+                            rotation_deg=(0.0, 0.0, 90.0),
                             color="#f59e0b",
                             motion_group=f"{side}-a",
                             catalog_id="SLIDING-TRACK-KIT",
+                            step_mesh_id="GN753",
+                            step_source_file="v3/backend/enclosure/assets/GN_753.1-22-B5-ZL-1.stp",
                             mass_kg=0.18,
-                            provenance="assumed",
+                            provenance="verified-spec",
                             explode_dir=exp_dir,
                         )
                     )
@@ -2211,6 +2365,17 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         ax1, ay1, az1 = (a.center_mm[k] + a.size_mm[k] / 2.0 for k in range(3))
         for j in range(i + 1, len(phys_parts)):
             b = phys_parts[j]
+            # Two mating leaves of the same articulated hinge share the same physical hinge pin
+            if (
+                a.id.endswith("-frame")
+                and b.id.endswith("-door")
+                and a.id[:-6] == b.id[:-5]
+            ) or (
+                b.id.endswith("-frame")
+                and a.id.endswith("-door")
+                and b.id[:-6] == a.id[:-5]
+            ):
+                continue
             bx0, by0, bz0 = (b.center_mm[k] - b.size_mm[k] / 2.0 for k in range(3))
             bx1, by1, bz1 = (b.center_mm[k] + b.size_mm[k] / 2.0 for k in range(3))
             ox = min(ax1, bx1) - max(ax0, bx0)

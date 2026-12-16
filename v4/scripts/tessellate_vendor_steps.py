@@ -32,7 +32,16 @@ PARTS = [
     ("GN237", ROOT / "v4/assets/step/237-ZD-30-30-A-SW.step", (0.0, 0.0, 0.0), 0.7, 0.45),
     ("GN851", ROOT / "v4/assets/step/GN_851-160-T2.stp", (0.0, 0.0, 0.0), 1.4, 0.55),
     ("GN115", ROOT / "v4/assets/step/GN_115-SK-22.stp", (0.0, 0.0, 0.0), 1.0, 0.5),
+    ("GN753", ROOT / "v3/backend/enclosure/assets/GN_753.1-22-B5-ZL-1.stp", (0.0, 0.0, 0.0), 0.5, 0.35),
+    ("GN4470", ROOT / "v3/backend/enclosure/assets/GN_4470-50-C2-L3-SR.step", (0.0, 0.0, 0.0), 0.8, 0.45),
     ("ISO608", ROOT / "v4/assets/step/ISO_608_Ball_Bearing.step", (0.0, 0.0, 0.0), 0.5, 0.35),
+]
+
+# Split 2-leaf hinges so one leaf stays bolted to the frame while the other articulates cleanly around X=0 (the hinge pin!)
+# (prefix, step_path, neg_solid_indices, pos_solid_indices, tol, ang)
+SPLIT_HINGES = [
+    ("GN237", ROOT / "v4/assets/step/237-ZD-30-30-A-SW.step", [1], [0], 0.7, 0.45),
+    ("CFG3030", ROOT / "v3/backend/enclosure/assets/CFG3030.stp", [2, 1], [0], 0.9, 0.5),
 ]
 
 
@@ -66,13 +75,14 @@ def _write_mesh(
     verts_eng: list[tuple[float, float, float]],
     tris: list[tuple[int, int, int]],
     unit_x: bool = False,
+    center_override: tuple[float, float, float] | None = None,
 ) -> tuple[list[float], int]:
     xs = [v[0] for v in verts_eng]
     ys = [v[1] for v in verts_eng]
     zs = [v[2] for v in verts_eng]
-    cx = (min(xs) + max(xs)) / 2.0
-    cy = (min(ys) + max(ys)) / 2.0
-    cz = (min(zs) + max(zs)) / 2.0
+    cx = center_override[0] if center_override is not None else (min(xs) + max(xs)) / 2.0
+    cy = center_override[1] if center_override is not None else (min(ys) + max(ys)) / 2.0
+    cz = center_override[2] if center_override is not None else (min(zs) + max(zs)) / 2.0
     sx = max(xs) - min(xs)
     sy = max(ys) - min(ys)
     sz = max(zs) - min(zs)
@@ -150,6 +160,38 @@ def main() -> None:
             f"{mesh_id:12s}: size=({size_mm[0]:6.1f}×{size_mm[1]:5.1f}×{size_mm[2]:5.1f})mm  "
             f"tris={len(tris):5d}  bin={nbytes/1024:5.1f} KB  ({rel_src})"
         )
+
+    for prefix, step_path, neg_idxs, pos_idxs, tol, ang in SPLIT_HINGES:
+        sh = cq.importers.importStep(str(step_path))
+        bb = sh.val().BoundingBox()
+        # Pin axis is X=0; share assembly (0, cy, cz) origin across both leaves!
+        shared_origin = (0.0, (bb.ymin + bb.ymax) / 2.0, (bb.zmin + bb.zmax) / 2.0)
+        solids = sh.solids().vals()
+        rel_src = str(step_path.relative_to(ROOT))
+        for suffix, idxs in (("NEG", neg_idxs), ("POS", pos_idxs)):
+            mesh_id = f"{prefix}_{suffix}"
+            verts_all: list[tuple[float, float, float]] = []
+            tris_all: list[tuple[int, int, int]] = []
+            for s_idx in idxs:
+                v_raw, t_raw = solids[s_idx].tessellate(tol, ang)
+                off = len(verts_all)
+                verts_all.extend((float(v.x), float(v.y), float(v.z)) for v in v_raw)
+                tris_all.extend((int(a) + off, int(b) + off, int(c) + off) for a, b, c in t_raw)
+            out_bin = OUT_DIR / f"{mesh_id}.bin"
+            size_mm, nbytes = _write_mesh(out_bin, verts_all, tris_all, unit_x=False, center_override=shared_origin)
+            manifest[mesh_id] = {
+                "file": f"{mesh_id}.bin",
+                "source_step": rel_src,
+                "kind": "hinge-leaf",
+                "size_mm": size_mm,
+                "vertices": len(verts_all),
+                "triangles": len(tris_all),
+                "bytes": nbytes,
+            }
+            print(
+                f"{mesh_id:12s}: size=({size_mm[0]:6.1f}×{size_mm[1]:5.1f}×{size_mm[2]:5.1f})mm  "
+                f"tris={len(tris_all):5d}  bin={nbytes/1024:5.1f} KB  ({rel_src})"
+            )
 
     (OUT_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     total_kb = sum(int(m["bytes"]) for m in manifest.values()) / 1024.0  # type: ignore[arg-type]
