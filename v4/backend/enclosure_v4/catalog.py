@@ -330,14 +330,14 @@ JOINTS: dict[str, JointHardwareSpec] = {
     ),
     "CJP3030L": JointHardwareSpec(
         catalog_id="CJP3030L",
-        name="5-hole steel L-gusset corner plate (30-series) + M6 hardware",
+        name="Wolweiss CJP3030L 5-hole zinc-plated steel L-gusset plate (88×88×2.0 mm, 30 mm pitch) + M6 hardware",
         supplier="Reiman Portugal / Wolweiss",
         product_code="CJP3030L",
         kind="gusset-plate",
-        mass_kg=0.145,
+        mass_kg=0.095,
         rotational_stiffness_nmm_per_rad=RangeValue(
             min=5.5e6, nominal=14.0e6, max=28.0e6, unit="N*mm/rad", provenance="assumed",
-            note="Longer lever arm (88 mm) & 5 bolts substantially stiffen frame corners vs L-bracket",
+            note="STEP-verified 88×88×2.0 mm steel plate (5× Ø6.5 mm holes on exact 30.0 mm T-slot pitch); pair with CBR3030 for out-of-plane stiffness",
         ),
         max_moment_nmm=RangeValue(
             min=55000.0, nominal=95000.0, max=140000.0, unit="N*mm", provenance="assumed",
@@ -349,7 +349,8 @@ JOINTS: dict[str, JointHardwareSpec] = {
         unit_price_eur=RangeValue(
             min=3.5, nominal=5.2, max=7.5, unit="EUR", provenance="datasheet-estimate"
         ),
-        provenance="datasheet-estimate",
+        provenance="verified-spec",
+        notes="Vendor STEP verified in v4/assets/step/CJP3030L.stp (88.0×88.0×2.0 mm, vol 7.47 cm³, ~59 g plate + 36 g M6 hardware).",
     ),
     "CBR4040": JointHardwareSpec(
         catalog_id="CBR4040",
@@ -456,17 +457,17 @@ HINGES: dict[str, HingeSpec] = {
     ),
     "HINGE-ZN-HEAVY": HingeSpec(
         catalog_id="HINGE-ZN-HEAVY",
-        name="Elesa+Ganter GN 237-ZD-30-30-A-SW zinc die-cast hinge (AISI 303 stainless pin)",
+        name="Elesa+Ganter GN 237-ZD-60-60-A-SW zinc die-cast hinge (60×60 mm, m1=36 mm T-slot fit, AISI 303 pin)",
         supplier="Elesa+Ganter / TME / Misumi EU",
-        product_code="GN 237-ZD-30-30-A-SW",
+        product_code="GN 237-ZD-60-60-A-SW",
         mass_kg=0.115,
         max_radial_load_n=RangeValue(
             min=850.0, nominal=1050.0, max=1200.0, unit="N", provenance="verified-spec",
-            note="Elesa+Ganter GN 237-ZD-30-30 datasheet radial rating (~1000-1200 N static limit)",
+            note="Elesa+Ganter GN 237 zinc die-cast datasheet radial rating (>=1000 N static limit)",
         ),
         max_axial_load_n=RangeValue(
             min=450.0, nominal=550.0, max=600.0, unit="N", provenance="verified-spec",
-            note="Elesa+Ganter GN 237-ZD-30-30 datasheet axial rating (~500-600 N static limit)",
+            note="Elesa+Ganter GN 237 zinc die-cast datasheet axial rating (>=500 N static limit)",
         ),
         rotational_sag_stiffness_nmm_per_rad=RangeValue(
             min=2.4e8, nominal=5.5e8, max=9.5e8, unit="N*mm/rad", provenance="assumed",
@@ -475,11 +476,11 @@ HINGES: dict[str, HingeSpec] = {
         friction_torque_nm=0.05,
         fastener_count=4,
         unit_price_eur=RangeValue(
-            min=4.0, nominal=6.2, max=8.0, unit="EUR", provenance="datasheet-estimate",
-            note="TME / Elesa+Ganter EU distributor range (€4.00–€8.00/pc ex-VAT)",
+            min=6.5, nominal=9.2, max=12.5, unit="EUR", provenance="datasheet-estimate",
+            note="TME / Elesa+Ganter EU distributor range for 60×60 zinc size (upgraded from 30×30 whose m1=18 mm was too narrow for 3030 T-slots)",
         ),
         provenance="verified-spec",
-        notes="Sourced Elesa+Ganter GN 237 zinc die-cast hinge with AISI 303 pin; M4 countersunk mounting.",
+        notes="Upgraded from GN 237-ZD-30-30 (verified STEP m1=18 mm too narrow for 34 mm 3030 slot pitch) to 60×60 (m1=36 mm).",
     ),
 }
 
@@ -501,17 +502,17 @@ MISC_HARDWARE: dict[str, MiscHardwareSpec] = {
     ),
     "TOGGLE-CLAMP-KIT": MiscHardwareSpec(
         catalog_id="TOGGLE-CLAMP-KIT",
-        name="Elesa+Ganter GN 115-ZD quarter-turn cam latch / GN 851-160-T2 draw latch (T-slot mounted)",
+        name="Elesa+Ganter GN 851-160-T2 draw latch (98×25.9×30 mm) / GN 115-SK-22 quarter-turn latch (A=22 mm)",
         supplier="Elesa+Ganter / TME / Misumi EU",
-        product_code="GN 115-ZD / GN 851-160-T2",
+        product_code="GN 851-160-T2 / GN 115-SK-22",
         category="hardware",
-        mass_kg=0.075,
+        mass_kg=0.12,
         unit_price_eur=RangeValue(
-            min=6.0, nominal=9.0, max=14.0, unit="EUR", provenance="datasheet-estimate",
-            note="TME / Misumi EU pricing: GN 115 zinc die-cast €5–€12, GN 851-160 draw latch €8–€18",
+            min=6.5, nominal=9.8, max=15.0, unit="EUR", provenance="datasheet-estimate",
+            note="TME / Misumi EU pricing: GN 115-SK-22 zinc die-cast €8–€15, GN 851-160-T2 steel draw latch €8–€18",
         ),
-        provenance="datasheet-estimate",
-        notes="Mounts to frame T-slot; clamps roof & lift-off panels without drilling Lexan.",
+        provenance="verified-spec",
+        notes="Vendor STEPs verified in v4/assets/step/ (GN 851-160-T2: 98.0×25.9×30.0 mm fits 30 mm extrusion; GN 115-SK-22: 48.3×70.0×32.0 mm).",
     ),
     "VHB-EDGE-PULL-PAIR": MiscHardwareSpec(
         catalog_id="VHB-EDGE-PULL-PAIR",
