@@ -66,13 +66,14 @@ def _generate_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
         ),
         AssemblyStep(
             step_number=3,
-            title="Bolt fixed walls (shear diaphragm) & passive right air inlet",
-            estimated_minutes=45,
+            title="Bolt fixed walls (shear diaphragm) & CNC-cut acoustic intake maze",
+            estimated_minutes=55,
             people_required=1,
-            tools=["5 mm hex key", "Cordless drill/driver"],
+            tools=["5 mm hex key", "Cordless drill/driver", "Shapeoko / jigsaw (DXF cutouts)"],
             details=(
-                f"Install the 4 fixed {v.wall_material} panels (right wall with baffled 240×80 mm "
-                "passive makeup-air inlet, front-left bay, rear-left controller bay). "
+                "Cut the 240×80 mm intake aperture in wall-right-rear and Ø50 mm cable hole in wall-back-left "
+                "using panels.dxf, glue/screw the CNC-cut 3-turn plywood acoustic maze lined with 15 mm foam "
+                "over the 3D-printed TPU 95A gasket, and fit the inside-serviceable G4 filter cassette. "
                 + (
                     "Torque perimeter M6 screws firmly into slot nuts to engage structural shear diaphragm."
                     if v.include_shear_walls
@@ -370,8 +371,18 @@ def build_bom(design: DesignGraph) -> BomReport:
         add_misc("HOSE-BOOM-KIT", 1, "kit")
     elif variant.hose_system == "xy-trolley":
         add_misc("HOSE-XY-TROLLEY-KIT", 1, "kit")
-    else:
-        add_misc("HOSE-COLLAR-BASIC", 1, "kit")
+    add_misc(
+        "HOSE-COLLAR-BASIC",
+        1,
+        "kit",
+        "3D-printed PETG + TPU 95A gasket 40 mm roof exhaust bulkhead + 90° swept elbow.",
+    )
+    add_misc(
+        "AIR-INTAKE-LABYRINTH-KIT",
+        1,
+        "kit",
+        "CNC-cut 3-turn acoustic maze (plywood offcuts) + 15 mm foam + G4 filter mat + TPU gasket & inside cassette.",
+    )
 
     add_misc("REAR-ELECTRICAL-KIT", 1, "kit")
 

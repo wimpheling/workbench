@@ -89,8 +89,12 @@ def test_exports_parse_independently_including_step_and_zip():
 
     dxf_bytes = export_panels_dxf(ev)
     doc = ezdxf.read(io.StringIO(dxf_bytes.decode("utf-8")))
-    polylines = list(doc.modelspace().query("LWPOLYLINE"))
-    assert len(polylines) == len(ev.design.panels)
+    cut_outlines = [e for e in doc.modelspace().query("LWPOLYLINE") if e.dxf.layer == "CUT_OUTLINE"]
+    cutout_rects = [e for e in doc.modelspace().query("LWPOLYLINE") if e.dxf.layer == "CUTOUTS"]
+    cutout_circles = [e for e in doc.modelspace().query("CIRCLE") if e.dxf.layer == "CUTOUTS"]
+    assert len(cut_outlines) == len(ev.design.panels)
+    assert len(cutout_rects) >= 1  # 240x80 mm intake maze aperture on wall-right-rear
+    assert len(cutout_circles) >= 2  # Ø64 mm roof hose exhaust bulkhead + Ø50 mm rear cable grommet
 
     step_bytes = export_assembly_step(ev)
     step_txt = step_bytes.decode("utf-8")

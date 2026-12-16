@@ -120,11 +120,12 @@ def export_cutlist_csv(ev: VariantEvaluation) -> str:
 
 
 def export_panels_dxf(ev: VariantEvaluation) -> bytes:
-    """Export 1:1 millimetre closed DXF outlines of all panels laid out in a clean grid."""
+    """Export 1:1 millimetre closed DXF outlines + interior CNC cutouts (intake, exhaust, cable) of all panels."""
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
     doc.layers.add("CUT_OUTLINE", color=1)
+    doc.layers.add("CUTOUTS", color=5)
     doc.layers.add("LABELS", color=3)
 
     cursor_x = 0.0
@@ -149,6 +150,25 @@ def export_panels_dxf(ev: VariantEvaluation) -> bytes:
             (cursor_x, cursor_y),
         ]
         msp.add_lwpolyline(pts, dxfattribs={"layer": "CUT_OUTLINE"})
+        for cut in pnl.cutouts_mm:
+            cx_c = cursor_x + float(cut.get("cx", w / 2.0))
+            cy_c = cursor_y + float(cut.get("cy", h / 2.0))
+            if float(cut.get("kind", 0.0)) >= 0.5:
+                # Circular cutout (e.g. Ø64 mm roof hose bulkhead, Ø50 mm cable pass-through)
+                rad = float(cut.get("d", 50.0)) / 2.0
+                msp.add_circle((cx_c, cy_c), rad, dxfattribs={"layer": "CUTOUTS"})
+            else:
+                # Rectangular cutout (e.g. 240×80 mm acoustic intake aperture)
+                rw = float(cut.get("w", 80.0))
+                rh = float(cut.get("h", 80.0))
+                rpts = [
+                    (cx_c - rw / 2.0, cy_c - rh / 2.0),
+                    (cx_c + rw / 2.0, cy_c - rh / 2.0),
+                    (cx_c + rw / 2.0, cy_c + rh / 2.0),
+                    (cx_c - rw / 2.0, cy_c + rh / 2.0),
+                    (cx_c - rw / 2.0, cy_c - rh / 2.0),
+                ]
+                msp.add_lwpolyline(rpts, dxfattribs={"layer": "CUTOUTS"})
         msp.add_text(
             f"{pnl.id} ({pnl.catalog_id}) {w:.1f}x{h:.1f}x{t:.1f}mm",
             dxfattribs={"layer": "LABELS", "height": 22.0, "insert": (cursor_x + 20.0, cursor_y + h / 2.0)},

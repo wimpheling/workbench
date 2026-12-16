@@ -787,6 +787,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         assembly: str,
         structural_shear: bool = False,
         corner_nodes: list[str] | None = None,
+        cutouts_mm: list[dict[str, float]] | None = None,
         color: str = "#c9a66b",
         opacity: float = 0.92,
         motion_group: str = "static",
@@ -807,6 +808,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             assembly=assembly,
             structural_shear=structural_shear,
             corner_node_ids=corner_nodes or [],
+            cutouts_mm=cutouts_mm or [],
             color=color,
             opacity=opacity,
             motion_group=motion_group,
@@ -852,36 +854,78 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         color="#d4b483",
         explode_dir=(240.0, 0.0, 0.0),
     )
+    inlet_w, inlet_h = 240.0, 80.0
+    inlet_z = 210.0
+    rr_len_y = rr_y1 - rr_y0
+    rr_yc = (rr_y0 + rr_y1) / 2.0
+    # DXF local cutout coords on wall-right-rear (longer axis is wall_h along Z, shorter is rr_len_y along Y)
+    inlet_cutout = (
+        {"kind": 0.0, "cx": round(inlet_z - wall_z_bot, 1), "cy": round(rr_len_y / 2.0, 1), "w": inlet_h, "h": inlet_w}
+        if wall_h >= rr_len_y
+        else {"kind": 0.0, "cx": round(rr_len_y / 2.0, 1), "cy": round(inlet_z - wall_z_bot, 1), "w": inlet_w, "h": inlet_h}
+    )
     add_panel(
         "wall-right-rear",
-        "Right fixed wall (rear bay, passive air inlet)",
+        "Right fixed wall (rear bay, 240×80 mm CNC acoustic intake cutout)",
         wall_cat,
-        (x_r + half + wt / 2.0 + 0.5, (rr_y0 + rr_y1) / 2.0, wall_z_c),
-        (wt, rr_y1 - rr_y0, wall_h),
+        (x_r + half + wt / 2.0 + 0.5, rr_yc, wall_z_c),
+        (wt, rr_len_y, wall_h),
         "x",
         "walls",
         structural_shear=shear,
         corner_nodes=["N_RM_B", "N_RR_B", "N_RR_T", "N_RM_T"],
+        cutouts_mm=[inlet_cutout],
         color="#d4b483",
         explode_dir=(240.0, 0.0, 0.0),
     )
 
-    # Right-wall passive baffled makeup-air inlet hood (external, low-profile < 75 mm into right gap)
-    inlet_w, inlet_h = 240.0, 80.0
+    # Right-wall CNC-cut 3-turn plywood acoustic maze + 3D-printed TPU 95A flange gasket + inside slide-in G4 filter cassette
+    # (72 mm total external projection clears 200-300 mm right gap; filter slides out from INSIDE via back-right door!)
+    visual_parts.append(
+        VisualPart(
+            id="airflow-inlet-tpu-gasket",
+            name="3D-printed TPU 95A acoustic intake flange gasket (270×110×4 mm)",
+            category="printed",
+            assembly="walls",
+            center_mm=(x_r + half + wt + 3.0, rr_yc, inlet_z),
+            size_mm=(4.0, inlet_w + 30.0, inlet_h + 30.0),
+            color="#0f172a",
+            catalog_id="AIR-INTAKE-LABYRINTH-KIT",
+            mass_kg=0.06,
+            provenance="datasheet-estimate",
+            explode_dir=(280.0, 0.0, 0.0),
+        )
+    )
     visual_parts.append(
         VisualPart(
             id="airflow-right-inlet-hood",
-            name="Right-wall baffled passive makeup-air inlet hood (240×80 mm)",
+            name="CNC-cut 3-turn plywood acoustic intake maze lined with 15 mm foam (72 mm deep)",
             category="airflow",
             assembly="walls",
-            center_mm=(x_r + half + wt + 37.5, (rr_y0 + rr_y1) / 2.0, 210.0),
-            size_mm=(72.0, inlet_w + 30.0, 260.0),
+            center_mm=(x_r + half + wt + 39.5, rr_yc, inlet_z),
+            size_mm=(68.0, inlet_w + 30.0, 260.0),
             color="#34d399",
             opacity=0.82,
-            catalog_id="WOOD-6MM",
-            mass_kg=1.1,
+            catalog_id="AIR-INTAKE-LABYRINTH-KIT",
+            mass_kg=1.15,
             provenance="datasheet-estimate",
-            explode_dir=(320.0, 0.0, 0.0),
+            explode_dir=(330.0, 0.0, 0.0),
+        )
+    )
+    visual_parts.append(
+        VisualPart(
+            id="airflow-inlet-g4-cassette",
+            name="Inside-serviceable 3D-printed slide-in G4 filter cassette (reachable via back-right door)",
+            category="airflow",
+            assembly="walls",
+            center_mm=(W - 14.0, rr_yc, inlet_z),
+            size_mm=(22.0, inlet_w + 24.0, inlet_h + 24.0),
+            color="#10b981",
+            opacity=0.88,
+            catalog_id="AIR-INTAKE-LABYRINTH-KIT",
+            mass_kg=0.18,
+            provenance="datasheet-estimate",
+            explode_dir=(-140.0, 0.0, 0.0),
         )
     )
 
@@ -903,18 +947,42 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
 
     # Back fixed left bay (stops at back-midpost centreline so opening half of midpost stays bare aluminum for latches/hinges)
     bl_x0, bl_x1 = -p, x_back_mid - 1.0
+    bl_len_x = bl_x1 - bl_x0
+    cable_x = bl_x0 + bl_len_x * 0.25
+    cable_z = 160.0
+    cable_cutout = (
+        {"kind": 1.0, "cx": round(cable_z - wall_z_bot, 1), "cy": round(bl_len_x * 0.25, 1), "d": 50.0}
+        if wall_h >= bl_len_x
+        else {"kind": 1.0, "cx": round(bl_len_x * 0.25, 1), "cy": round(cable_z - wall_z_bot, 1), "d": 50.0}
+    )
     add_panel(
         "wall-back-left",
-        "Back fixed wall (controller & STOP mount)",
+        "Back fixed wall (controller, STOP mount & Ø50 mm TPU cable grommet)",
         wall_cat,
         ((bl_x0 + bl_x1) / 2.0, y_b + half + wt / 2.0 + 0.5, wall_z_c),
-        (bl_x1 - bl_x0, wt, wall_h),
+        (bl_len_x, wt, wall_h),
         "y",
         "walls",
         structural_shear=shear,
         corner_nodes=["N_RL_B", "N_BM_B", "N_BM_T", "N_RL_T"],
+        cutouts_mm=[cable_cutout],
         color="#d4b483",
         explode_dir=(0.0, 240.0, 0.0),
+    )
+    visual_parts.append(
+        VisualPart(
+            id="elec-cable-grommet",
+            name="3D-printed TPU 95A split cable pass-through grommet (Ø50 mm)",
+            category="printed",
+            assembly="rear-electrical",
+            center_mm=(cable_x, D - 10.0, cable_z),
+            size_mm=(64.0, 14.0, 64.0),
+            color="#0f172a",
+            catalog_id="REAR-ELECTRICAL-KIT",
+            mass_kg=0.05,
+            provenance="datasheet-estimate",
+            explode_dir=(0.0, 280.0, 0.0),
+        )
     )
 
     # Rear electrical: Shapeoko 5 Pro controller + printed STOP cradle
@@ -2296,21 +2364,75 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             )
         )
 
+    # Record exact Ø64 mm circular roof hose bulkhead cutout on the matching roof panel for panels.dxf!
+    bulkhead_od = dims.hose_od_mm + 24.0
+    for pidx, pnl in enumerate(panels):
+        if pnl.assembly != "roof":
+            continue
+        px0 = pnl.center_mm[0] - pnl.size_mm[0] / 2.0
+        px1 = pnl.center_mm[0] + pnl.size_mm[0] / 2.0
+        py0 = pnl.center_mm[1] - pnl.size_mm[1] / 2.0
+        py1 = pnl.center_mm[1] + pnl.size_mm[1] / 2.0
+        if px0 <= roof_entry[0] <= px1 and py0 <= roof_entry[1] <= py1:
+            local_x = roof_entry[0] - px0
+            local_y = roof_entry[1] - py0
+            roof_cut = (
+                {"kind": 1.0, "cx": round(local_x, 1), "cy": round(local_y, 1), "d": round(bulkhead_od, 1)}
+                if pnl.size_mm[0] >= pnl.size_mm[1]
+                else {"kind": 1.0, "cx": round(local_y, 1), "cy": round(local_x, 1), "d": round(bulkhead_od, 1)}
+            )
+            panels[pidx] = pnl.model_copy(update={"cutouts_mm": [*pnl.cutouts_mm, roof_cut]})
+            break
+
+    # 3D-printed TPU 95A roof flange gasket + PETG bulkhead collar + 90° swept exterior osVAC exhaust elbow
+    visual_parts.append(
+        VisualPart(
+            id="hose-roof-tpu-gasket",
+            name="3D-printed TPU 95A roof exhaust bulkhead seal gasket (Ø84×4 mm)",
+            category="printed",
+            assembly="hose",
+            center_mm=(roof_entry[0], roof_entry[1], roof_z + wt / 2.0 + 2.5),
+            size_mm=(bulkhead_od + 20.0, bulkhead_od + 20.0, 4.0),
+            shape="cylinder",
+            color="#0f172a",
+            motion_group="hose",
+            catalog_id="HOSE-COLLAR-BASIC",
+            mass_kg=0.03,
+            provenance="datasheet-estimate",
+            explode_dir=(0.0, 0.0, 300.0),
+        )
+    )
     visual_parts.append(
         VisualPart(
             id="hose-roof-bulkhead",
-            name="Roof vacuum hose bulkhead collar (top-mounted flange, clear of roof beams)",
+            name="3D-printed PETG 40 mm roof exhaust bulkhead flange (osVAC M32/F32, clear of roof beams)",
             category="hose",
             assembly="hose",
-            center_mm=(roof_entry[0], roof_entry[1], roof_z + wt / 2.0 + 25.0),
-            size_mm=(dims.hose_od_mm + 24.0, dims.hose_od_mm + 24.0, 48.0),
+            center_mm=(roof_entry[0], roof_entry[1], roof_z + wt / 2.0 + 29.0),
+            size_mm=(bulkhead_od, bulkhead_od, 46.0),
             shape="cylinder",
             color="#38bdf8",
             motion_group="hose",
             catalog_id="HOSE-COLLAR-BASIC",
-            mass_kg=0.25,
-            provenance="assumed",
+            mass_kg=0.14,
+            provenance="datasheet-estimate",
             explode_dir=(0.0, 0.0, 320.0),
+        )
+    )
+    visual_parts.append(
+        VisualPart(
+            id="hose-roof-90-elbow",
+            name="3D-printed PETG 90° swept exterior exhaust elbow -> Nilfisk AERO 21-21 PC hose",
+            category="hose",
+            assembly="hose",
+            center_mm=(roof_entry[0] - 46.0, roof_entry[1], roof_z + wt / 2.0 + 76.0),
+            size_mm=(136.0, dims.hose_od_mm + 8.0, dims.hose_od_mm + 8.0),
+            color="#0284c7",
+            motion_group="hose",
+            catalog_id="HOSE-COLLAR-BASIC",
+            mass_kg=0.11,
+            provenance="datasheet-estimate",
+            explode_dir=(0.0, 0.0, 350.0),
         )
     )
 
