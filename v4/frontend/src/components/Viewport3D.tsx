@@ -36,6 +36,64 @@ function toThree(xyz: [number, number, number]): THREE.Vector3 {
   return new THREE.Vector3(xyz[0] / 1000, xyz[2] / 1000, -xyz[1] / 1000);
 }
 
+/** Convert engineering XYZ Euler degrees (applied Rx -> Ry -> Rz) to a Three.js Quaternion. */
+function engRotToQuat(deg: [number, number, number]): THREE.Quaternion {
+  const rx = THREE.MathUtils.degToRad(deg[0]);
+  const ry = THREE.MathUtils.degToRad(deg[1]);
+  const rz = THREE.MathUtils.degToRad(deg[2]);
+  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rx);
+  const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), ry);
+  const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rz);
+  return qz.multiply(qy).multiply(qx);
+}
+
+interface StepMeshEntry {
+  geometry: THREE.BufferGeometry;
+  sizeMm: [number, number, number];
+  sourceStep: string;
+}
+
+const stepMeshCache = new Map<string, StepMeshEntry>();
+let stepLoadPromise: Promise<void> | null = null;
+
+function ensureStepMeshesLoaded(): Promise<void> {
+  if (stepLoadPromise) return stepLoadPromise;
+  stepLoadPromise = (async () => {
+    try {
+      const res = await fetch("/meshes/manifest.json");
+      if (!res.ok) return;
+      const manifest = (await res.json()) as Record<
+        string,
+        { file: string; source_step: string; size_mm: [number, number, number] }
+      >;
+      await Promise.all(
+        Object.entries(manifest).map(async ([meshId, info]) => {
+          const r = await fetch(`/meshes/${info.file}`);
+          if (!r.ok) return;
+          const buf = await r.arrayBuffer();
+          const hdr = new Uint32Array(buf, 0, 2);
+          const nVerts = hdr[0];
+          const nIdx = hdr[1];
+          const pos = new Float32Array(buf, 8, nVerts * 3);
+          const idx = new Uint32Array(buf, 8 + nVerts * 12, nIdx);
+          const geom = new THREE.BufferGeometry();
+          geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+          geom.setIndex(new THREE.BufferAttribute(idx, 1));
+          geom.computeVertexNormals();
+          stepMeshCache.set(meshId, {
+            geometry: geom,
+            sizeMm: info.size_mm,
+            sourceStep: info.source_step,
+          });
+        })
+      );
+    } catch {
+      // Fall back gracefully to parametric boxes if offline or in unit tests
+    }
+  })();
+  return stepLoadPromise;
+}
+
 function utilToColor(u: number): number {
   const clamped = Math.max(0, Math.min(1, u * 2.5));
   if (clamped < 0.5) {
@@ -126,7 +184,9 @@ export default function Viewport3D(props: Viewport3DProps) {
       const child = group.children[0];
       group.remove(child);
       child.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+        if ((obj as THREE.Mesh).geometry && !obj.userData.sharedGeom) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
         const mat = (obj as THREE.Mesh).material;
         if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
         else if (mat) mat.dispose();
@@ -172,16 +232,18 @@ export default function Viewport3D(props: Viewport3DProps) {
       const sy = vp.size_mm[2] / 1000;
       const sz = vp.size_mm[1] / 1000;
 
-      const geom =
-        vp.shape === "cylinder"
+      const stepEntry = vp.step_mesh_id ? stepMeshCache.get(vp.step_mesh_id) : undefined;
+      const geom = stepEntry
+        ? stepEntry.geometry
+        : vp.shape === "cylinder"
           ? new THREE.CylinderGeometry(sx / 2, sx / 2, sy, 20)
           : new THREE.BoxGeometry(sx, sy, sz);
 
       const baseColor = new THREE.Color(vp.color);
       const mat = new THREE.MeshStandardMaterial({
         color: baseColor.clone(),
-        roughness: vp.category === "extrusion" ? 0.36 : vp.category === "glazing" ? 0.14 : 0.68,
-        metalness: vp.category === "extrusion" ? 0.56 : vp.category === "hardware" ? 0.45 : 0.08,
+        roughness: stepEntry ? 0.34 : vp.category === "extrusion" ? 0.36 : vp.category === "glazing" ? 0.14 : 0.68,
+        metalness: stepEntry ? 0.62 : vp.category === "extrusion" ? 0.56 : vp.category === "hardware" ? 0.45 : 0.08,
         transparent: vp.opacity < 0.99,
         opacity: vp.opacity,
         depthWrite: vp.opacity >= 0.85,
@@ -189,6 +251,20 @@ export default function Viewport3D(props: Viewport3DProps) {
 
       const mesh = new THREE.Mesh(geom, mat);
       mesh.userData.part = vp;
+      if (stepEntry) {
+        mesh.userData.sharedGeom = true;
+        // Preserve authentic vendor STEP proportions (uniform scale when size_mm targets larger variant like GN 237 60x60)
+        if (vp.step_mesh_id === "GN237") {
+          mesh.scale.setScalar(1.65);
+        } else if (vp.step_mesh_id === "CBR3030" && Math.max(...vp.size_mm) >= 38) {
+          mesh.scale.setScalar(1.22);
+        } else if (vp.step_mesh_id === "GN115") {
+          mesh.scale.setScalar(0.68);
+        }
+        if (vp.rotation_deg && (vp.rotation_deg[0] || vp.rotation_deg[1] || vp.rotation_deg[2])) {
+          mesh.quaternion.copy(engRotToQuat(vp.rotation_deg));
+        }
+      }
       const worldPos = toThree(vp.center_mm);
 
       const matchDoor = vp.motion_group.match(/^(front-left|front-right|left-rear|back-right)-(a|b)$/);
@@ -216,7 +292,7 @@ export default function Viewport3D(props: Viewport3DProps) {
         modelGroup.add(mesh);
       }
 
-      if (vp.category === "extrusion" || vp.category === "glazing" || vp.category === "hardware") {
+      if (!stepEntry && (vp.category === "extrusion" || vp.category === "glazing" || vp.category === "hardware")) {
         const edges = new THREE.EdgesGeometry(geom);
         const line = new THREE.LineSegments(
           edges,
@@ -468,9 +544,9 @@ export default function Viewport3D(props: Viewport3DProps) {
       const elbowHosePos = toThree([elx, ely, hoseZ]);
       const tipHosePos = toThree([tx, ty, hoseZ]);
 
-      // 1. Kingpin swivel shaft connecting steel turntable plate under roof beam -> upper boom arm
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.046, 16), jointMat);
-      hub.position.copy(toThree([px, py, (roofZ - 12 + armZ) / 2]));
+      // 1. Kingpin swivel shaft connecting steel turntable plate under 60x60 roof beam -> upper boom arm
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.042, 16), jointMat);
+      hub.position.copy(toThree([px, py, (roofZ - 17 + armZ) / 2]));
       hoseGroup.add(hub);
 
       // 2. Rigid constant-length Upper Arm (L) & Forearm (L) — stacked 20x20 alum square tubes
@@ -487,8 +563,15 @@ export default function Viewport3D(props: Viewport3DProps) {
         }
       }
 
-      // 3. Yellow SKF 608-2RS elbow swivel + elbow hose ring + yellow tip saddle clamp
-      const elbowJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.048, 14), jointMat);
+      // 3. Real ISO 608 / SKF 608-2RS STEP elbow bearing + elbow hose ring + yellow tip saddle clamp
+      const iso608 = stepMeshCache.get("ISO608");
+      const elbowJoint = iso608
+        ? new THREE.Mesh(iso608.geometry, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.85 }))
+        : new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.048, 14), jointMat);
+      if (iso608) {
+        elbowJoint.userData.sharedGeom = true;
+        elbowJoint.scale.setScalar(1.5);
+      }
       elbowJoint.position.copy(elbowArmPos);
       hoseGroup.add(elbowJoint);
 
@@ -667,6 +750,17 @@ export default function Viewport3D(props: Viewport3DProps) {
     updateHoseOverlay();
     applyCameraPreset("iso");
 
+    // Load real OpenCascade-tessellated vendor STEP meshes and hot-swap them into the scene
+    let disposed = false;
+    void ensureStepMeshesLoaded().then(() => {
+      if (disposed || stepMeshCache.size === 0) return;
+      buildGeometry(props.evaluation);
+      updateVisibility();
+      updateExplodeAndSelection();
+      updateDoors();
+      updateHoseOverlay();
+    });
+
     const ro = new ResizeObserver(() => {
       if (!renderer || !hostRef) return;
       const nw = hostRef.clientWidth || 800;
@@ -685,6 +779,7 @@ export default function Viewport3D(props: Viewport3DProps) {
     animate();
 
     onCleanup(() => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       ro.disconnect();
       renderer?.domElement.removeEventListener("pointerdown", onPointerDown);

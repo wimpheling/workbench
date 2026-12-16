@@ -43,12 +43,17 @@ def _profile_selection(variant: VariantSpec) -> tuple[str, str, str, str, float]
     if variant.frame_profile == "4040":
         return ("AST04004004", "AST04004004", "AST04004004", "AST04004004", 40.0)
     if variant.frame_profile == "3060-full":
-        return ("AST03006006", "AST03006006", "AST03006006", "AST03006006", 30.0)
+        roof_code = (
+            "AST06006008"
+            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged")
+            else "AST03006006"
+        )
+        return ("AST03006006", "AST03006006", "AST03006006", roof_code, 30.0)
     if variant.frame_profile == "3060-headers":
         roof_code = (
-            "AST03006006"
-            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "six-panel-bolted")
-            else "AST03003004"
+            "AST06006008"
+            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged")
+            else ("AST03006006" if variant.roof_style == "six-panel-bolted" else "AST03003004")
         )
         return ("AST03003004", "AST03006006", "AST03003004", roof_code, 30.0)
     roof_code = (
@@ -593,7 +598,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     bot_pocket_zc = (bot_pocket_z0 + bot_pocket_z1) / 2.0
 
     # 1) 4 Top + 4 Bottom horizontal perimeter corner brackets (physically join front/back <-> left/right rails)
-    for cname, sx_s, sy_s in [("fl", 1, 1), ("fr", -1, 1), ("rl", 1, -1), ("rr", -1, -1)]:
+    for cname, sx_s, sy_s, h_rot in [
+        ("fl", 1, 1, (0.0, 90.0, 0.0)),
+        ("fr", -1, 1, (0.0, 90.0, 90.0)),
+        ("rl", 1, -1, (0.0, 90.0, -90.0)),
+        ("rr", -1, -1, (0.0, 90.0, 180.0)),
+    ]:
         hx = (b_leg / 2.0 + 0.1) if sx_s == 1 else (W - b_leg / 2.0 - 0.1)
         hy = (b_leg / 2.0 + 0.1) if sy_s == 1 else (D - b_leg / 2.0 - 0.1)
         visual_parts.append(
@@ -604,8 +614,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 assembly="joinery",
                 center_mm=(hx, hy, top_pocket_zc),
                 size_mm=(b_leg, b_leg, top_pocket_h),
+                rotation_deg=h_rot,
                 color=gusset_color,
                 catalog_id=corner_hw_id,
+                step_mesh_id="CBR3030",
+                step_source_file="v3/backend/enclosure/assets/CBR3030.step",
                 mass_kg=corner_hw_spec.mass_kg,
                 provenance=corner_hw_spec.provenance,
                 explode_dir=(sx_s * -35.0, sy_s * -35.0, 60.0),
@@ -619,8 +632,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 assembly="joinery",
                 center_mm=(hx, hy, bot_pocket_zc),
                 size_mm=(b_leg, b_leg, bot_pocket_h),
+                rotation_deg=h_rot,
                 color=gusset_color,
                 catalog_id=corner_hw_id,
+                step_mesh_id="CBR3030",
+                step_source_file="v3/backend/enclosure/assets/CBR3030.step",
                 mass_kg=corner_hw_spec.mass_kg,
                 provenance=corner_hw_spec.provenance,
                 explode_dir=(sx_s * -35.0, sy_s * -35.0, -50.0),
@@ -635,9 +651,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             if sy_s == 1
             else (post_y_rear_inner - b_leg / 2.0 - 0.1)
         )
-        for vtag, vz, ez in (
-            ("t", side_hdr_z_bot - b_leg / 2.0 - 0.1, 45.0),
-            ("b", z_frame_bot_inner + b_leg / 2.0 + 0.1, -45.0),
+        for vtag, vz, ez, v_rot in (
+            ("t", side_hdr_z_bot - b_leg / 2.0 - 0.1, 45.0, (-90.0, 0.0, 0.0) if sy_s == 1 else (180.0, 0.0, 0.0)),
+            ("b", z_frame_bot_inner + b_leg / 2.0 + 0.1, -45.0, (0.0, 0.0, 0.0) if sy_s == 1 else (0.0, 0.0, 180.0)),
         ):
             visual_parts.append(
                 VisualPart(
@@ -647,8 +663,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     assembly="joinery",
                     center_mm=(vx, vy, vz),
                     size_mm=(p - 4.0, b_leg, b_leg),
+                    rotation_deg=v_rot,
                     color=gusset_color,
                     catalog_id=corner_hw_id,
+                    step_mesh_id="CBR3030",
+                    step_source_file="v3/backend/enclosure/assets/CBR3030.step",
                     mass_kg=corner_hw_spec.mass_kg,
                     provenance=corner_hw_spec.provenance,
                     explode_dir=(sx_s * -30.0, sy_s * -30.0, ez),
@@ -657,12 +676,15 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
 
     # 3) Midpost T-joint brackets (join left/right/back midposts flush to top & bottom rails)
     m_leg = 34.0
-    for mname, mx, my, m_sz in [
-        ("left-mid", x_l, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg)),
-        ("right-mid", x_r, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg)),
-        ("back-mid", x_back_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, y_b, (m_leg, p - 4.0, m_leg)),
+    for mname, mx, my, m_sz, rot_t, rot_b in [
+        ("left-mid", x_l, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg), (180.0, 0.0, 0.0), (0.0, 0.0, 180.0)),
+        ("right-mid", x_r, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg), (180.0, 0.0, 0.0), (0.0, 0.0, 180.0)),
+        ("back-mid", x_back_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, y_b, (m_leg, p - 4.0, m_leg), (180.0, 0.0, -90.0), (0.0, 0.0, 90.0)),
     ]:
-        for vtag, vz in (("t", side_hdr_z_bot - m_leg / 2.0 - 0.1), ("b", z_frame_bot_inner + m_leg / 2.0 + 0.1)):
+        for vtag, vz, m_rot in (
+            ("t", side_hdr_z_bot - m_leg / 2.0 - 0.1, rot_t),
+            ("b", z_frame_bot_inner + m_leg / 2.0 + 0.1, rot_b),
+        ):
             visual_parts.append(
                 VisualPart(
                     id=f"hw-midpost-{mname}-{vtag}",
@@ -671,8 +693,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     assembly="joinery",
                     center_mm=(mx, my, vz),
                     size_mm=m_sz,
+                    rotation_deg=m_rot,
                     color=gusset_color,
                     catalog_id=corner_hw_id,
+                    step_mesh_id="CBR3030",
+                    step_source_file="v3/backend/enclosure/assets/CBR3030.step",
                     mass_kg=corner_hw_spec.mass_kg,
                     provenance=corner_hw_spec.provenance,
                     explode_dir=(0.0, 0.0, 40.0 if vtag == "t" else -40.0),
@@ -683,7 +708,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     rb_z_c = z_frame_top_outer - roof_bar_z_h / 2.0
     rb_h = max(18.0, roof_bar_z_h - 4.0)
     for idx, (_nl, _nm, _nr, ry) in enumerate(roof_bar_nodes):
-        for rside, rx in (("l", m_leg / 2.0 + 0.1), ("r", W - m_leg / 2.0 - 0.1)):
+        for rside, rx, rb_rot in (
+            ("l", m_leg / 2.0 + 0.1, (0.0, 90.0, 0.0)),
+            ("r", W - m_leg / 2.0 - 0.1, (0.0, 90.0, 90.0)),
+        ):
             visual_parts.append(
                 VisualPart(
                     id=f"hw-roofbar-{idx}-{rside}",
@@ -692,8 +720,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     assembly="joinery",
                     center_mm=(rx, ry + roof_bar_y_w / 2.0 + m_leg / 2.0 + 0.1, rb_z_c),
                     size_mm=(m_leg, m_leg, rb_h),
+                    rotation_deg=rb_rot,
                     color=gusset_color,
                     catalog_id="CBR3030",
+                    step_mesh_id="CBR3030",
+                    step_source_file="v3/backend/enclosure/assets/CBR3030.step",
                     mass_kg=JOINTS["CBR3030"].mass_kg,
                     provenance=JOINTS["CBR3030"].provenance,
                     explode_dir=(0.0, 0.0, 90.0),
@@ -958,21 +989,24 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                             )
                         )
             else:
-                # 2–4 quick-release toggle clamps on left/right edges
-                for side_x in (-pw * 0.47, pw * 0.47):
+                # 2–4 quick-release toggle clamps (Elesa+Ganter GN 851-160-T2, 98 mm long) cleanly inside panel edges
+                for side_x in (-pw / 2.0 + 54.0, pw / 2.0 - 54.0):
                     visual_parts.append(
                         VisualPart(
                             id=f"roof-clamp-{ix}-{iy}-{side_x:.0f}",
-                            name="Tool-free quick-release draw toggle clamp",
+                            name="Elesa+Ganter GN 851-160-T2 quick-release draw toggle clamp",
                             category="hardware",
                             assembly="roof",
-                            center_mm=(cx + side_x, cy, roof_z + wt / 2.0 + 9.0),
-                            size_mm=(44.0, 24.0, 18.0),
+                            center_mm=(cx + side_x, cy, roof_z + wt / 2.0 + 15.5),
+                            size_mm=(98.0, 26.0, 30.0),
+                            rotation_deg=(0.0, 0.0, 0.0 if side_x < 0 else 180.0),
                             color="#f59e0b",
                             motion_group="roof-panels",
                             catalog_id="TOGGLE-CLAMP-KIT",
-                            mass_kg=0.075,
-                            provenance="assumed",
+                            step_mesh_id="GN851",
+                            step_source_file="v4/assets/step/GN_851-160-T2.stp",
+                            mass_kg=0.116,
+                            provenance="verified-spec",
                             explode_dir=(0.0, 0.0, 320.0),
                         )
                     )
@@ -1045,6 +1079,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 )
             )
         # Surface-mounted front hinges & handle seated cleanly on the outer front face (Y < -p)
+        hinge_mesh = "CFG3030" if hinge_cat == "CFG3030" else "GN237"
+        hinge_step = (
+            "v3/backend/enclosure/assets/CFG3030.stp"
+            if hinge_cat == "CFG3030"
+            else "v4/assets/step/237-ZD-30-30-A-SW.step"
+        )
         for hidx, hz in enumerate(hinge_zs):
             visual_parts.append(
                 VisualPart(
@@ -1056,6 +1096,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     size_mm=(48.0, 14.0, 48.0),
                     color=hinge_color,
                     catalog_id=hinge_cat,
+                    step_mesh_id=hinge_mesh,
+                    step_source_file=hinge_step,
                     mass_kg=hinge_spec.mass_kg,
                     provenance=hinge_spec.provenance,
                     explode_dir=(0.0, -140.0, 0.0),
@@ -1450,8 +1492,15 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         assembly=side,
                         center_mm=sh_c,
                         size_mm=(16.0, 48.0, 48.0) if is_left else (48.0, 16.0, 48.0),
+                        rotation_deg=(0.0, 0.0, -90.0) if is_left else (0.0, 0.0, 180.0),
                         color=hinge_color,
                         catalog_id=hinge_cat,
+                        step_mesh_id="CFG3030" if hinge_cat == "CFG3030" else "GN237",
+                        step_source_file=(
+                            "v3/backend/enclosure/assets/CFG3030.stp"
+                            if hinge_cat == "CFG3030"
+                            else "v4/assets/step/237-ZD-30-30-A-SW.step"
+                        ),
                         mass_kg=hinge_spec.mass_kg,
                         provenance=hinge_spec.provenance,
                         explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
@@ -1593,16 +1642,19 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-latch-{lidx}-{sign_s}",
-                            name="Frame-mounted quarter-turn latch",
+                            name="Elesa+Ganter GN 115-SK-22 quarter-turn latch",
                             category="hardware",
                             assembly=side,
                             center_mm=lc,
                             size_mm=(18.0, 32.0, 22.0) if is_left else (32.0, 18.0, 22.0),
+                            rotation_deg=(0.0, 0.0, -90.0) if is_left else (0.0, 0.0, 180.0),
                             color="#f59e0b",
                             motion_group=f"{side}-a",
                             catalog_id="TOGGLE-CLAMP-KIT",
-                            mass_kg=0.075,
-                            provenance="assumed",
+                            step_mesh_id="GN115",
+                            step_source_file="v4/assets/step/GN_115-SK-22.stp",
+                            mass_kg=0.16,
+                            provenance="verified-spec",
                             explode_dir=exp_dir,
                         )
                     )
@@ -1983,10 +2035,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         beam_pivot_y = roof_ys[0]
         boom_pivot = (W * 0.50, beam_pivot_y)
         boom_link_len = 460.0
+        # Keep >= 48 mm edge-to-edge bulkhead clearance whether central beam is 30 mm or 60 mm wide
+        bulkhead_offset_y = roof_bar_y_w / 2.0 + 80.0
         roof_entry = (
-            (W * 0.50 - 95.0, beam_pivot_y + 95.0)
+            (W * 0.50 - bulkhead_offset_y, beam_pivot_y + bulkhead_offset_y)
             if has_centre_divider
-            else (W * 0.50, beam_pivot_y + 95.0)
+            else (W * 0.50, beam_pivot_y + bulkhead_offset_y)
         )
     else:
         # Two-beam roof (D/3 & 2D/3): bolt swivel directly under rear crossbar roof-bar-1;
@@ -2035,23 +2089,39 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         bulkhead_beam_clearance_mm=round(min_beam_clr, 1),
     )
 
-    # Physical beam-mounted Häfele/Gedotec 155x155x11 mm steel turntable swivel plate
-    # bolted flush underneath the central roof metal beam (0.5 mm clearance -> 0 collisions)
+    # Physical 160x160x5 mm aluminum adapter plate (bolted across both parallel T-slots of the 60x60 roof beam)
+    # + Häfele/Gedotec 155x155x11 mm steel turntable swivel plate bolted flush beneath it (0.2 mm gap -> 0 collisions)
     if variant.hose_system == "overhead-boom":
         visual_parts.append(
             VisualPart(
-                id="hose-boom-swivel-plate",
-                name="Häfele/Gedotec 155×155 mm steel swivel bearing plate (bolted to roof beam T-slot)",
+                id="hose-boom-adapter-plate",
+                name="160×160×5 mm aluminium swivel adapter plate (bolted across both parallel T-slots of 60×60 roof beam)",
                 category="hose",
                 assembly="hose",
-                center_mm=(boom_pivot[0], boom_pivot[1], roof_underside - 6.5),
+                center_mm=(boom_pivot[0], boom_pivot[1], roof_underside - 2.7),
+                size_mm=(160.0, 160.0, 5.0),
+                color="#cbd5e1",
+                motion_group="hose",
+                catalog_id="HOSE-BOOM-KIT",
+                mass_kg=0.35,
+                provenance="datasheet-estimate",
+                explode_dir=(0.0, 0.0, 150.0),
+            )
+        )
+        visual_parts.append(
+            VisualPart(
+                id="hose-boom-swivel-plate",
+                name="Häfele/Gedotec 155×155 mm steel swivel bearing plate (150 kg rated, bolted to adapter plate)",
+                category="hose",
+                assembly="hose",
+                center_mm=(boom_pivot[0], boom_pivot[1], roof_underside - 11.0),
                 size_mm=(155.0, 155.0, 11.0),
                 color="#64748b",
                 motion_group="hose",
                 catalog_id="HOSE-BOOM-KIT",
                 mass_kg=0.72,
                 provenance="datasheet-estimate",
-                explode_dir=(0.0, 0.0, 140.0),
+                explode_dir=(0.0, 0.0, 130.0),
             )
         )
 

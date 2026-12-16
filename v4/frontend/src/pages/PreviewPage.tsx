@@ -279,10 +279,15 @@ export default function PreviewPage(props: PreviewPageProps) {
               <div class="mono" style={{ "font-size": "11px", color: "var(--muted)", "margin-top": "4px" }}>
                 {part().id} · SKU {part().catalog_id ?? "—"} · {part().size_mm.map((v) => v.toFixed(0)).join("×")} mm · {part().mass_kg} kg
               </div>
-              <div style={{ display: "flex", gap: "6px", "margin-top": "6px", "align-items": "center" }}>
+              <div style={{ display: "flex", gap: "6px", "margin-top": "6px", "align-items": "center", "flex-wrap": "wrap" }}>
                 <span class={`pill ${part().provenance === "verified-spec" ? "pass" : part().provenance === "datasheet-estimate" ? "info" : "warn"}`}>
                   {part().provenance}
                 </span>
+                <Show when={part().step_source_file}>
+                  <span class="pill pass" title={part().step_source_file ?? ""}>
+                    STEP CAD: {part().step_source_file?.split("/").pop()}
+                  </span>
+                </Show>
                 <Show when={selectedBeamUtil() !== null}>
                   <span class="pill info">
                     FEA Util: {((selectedBeamUtil() ?? 0) * 100).toFixed(1)}%

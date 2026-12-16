@@ -254,6 +254,8 @@ class VisualPart(BaseModel):
     opacity: float = 1.0
     motion_group: str = "static"
     catalog_id: str | None = None
+    step_mesh_id: str | None = None
+    step_source_file: str | None = None
     mass_kg: float = 0.0
     provenance: Provenance = "datasheet-estimate"
     explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0)

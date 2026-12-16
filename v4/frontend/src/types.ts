@@ -129,6 +129,8 @@ export interface VisualPart {
   opacity: number;
   motion_group: string;
   catalog_id?: string | null;
+  step_mesh_id?: string | null;
+  step_source_file?: string | null;
   mass_kg: number;
   provenance: Provenance;
   explode_dir: [number, number, number];

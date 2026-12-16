@@ -1,0 +1,86 @@
+{
+  "CBR3030": {
+    "file": "CBR3030.bin",
+    "source_step": "v3/backend/enclosure/assets/CBR3030.step",
+    "size_mm": [
+      26.0,
+      29.12,
+      29.12
+    ],
+    "vertices": 494,
+    "triangles": 328,
+    "bytes": 9872
+  },
+  "CJP3030L": {
+    "file": "CJP3030L.bin",
+    "source_step": "v4/assets/step/CJP3030L.stp",
+    "size_mm": [
+      88.0,
+      88.0,
+      2.0
+    ],
+    "vertices": 994,
+    "triangles": 976,
+    "bytes": 23648
+  },
+  "CFG3030": {
+    "file": "CFG3030.bin",
+    "source_step": "v3/backend/enclosure/assets/CFG3030.stp",
+    "size_mm": [
+      54.0,
+      15.99,
+      36.0
+    ],
+    "vertices": 1904,
+    "triangles": 2162,
+    "bytes": 48800
+  },
+  "GN237": {
+    "file": "GN237.bin",
+    "source_step": "v4/assets/step/237-ZD-30-30-A-SW.step",
+    "size_mm": [
+      30.0,
+      7.5,
+      30.0
+    ],
+    "vertices": 2064,
+    "triangles": 1964,
+    "bytes": 48344
+  },
+  "GN851": {
+    "file": "GN851.bin",
+    "source_step": "v4/assets/step/GN_851-160-T2.stp",
+    "size_mm": [
+      98.0,
+      25.86,
+      30.0
+    ],
+    "vertices": 5475,
+    "triangles": 5472,
+    "bytes": 131372
+  },
+  "GN115": {
+    "file": "GN115.bin",
+    "source_step": "v4/assets/step/GN_115-SK-22.stp",
+    "size_mm": [
+      48.33,
+      70.0,
+      32.0
+    ],
+    "vertices": 2509,
+    "triangles": 2330,
+    "bytes": 58076
+  },
+  "ISO608": {
+    "file": "ISO608.bin",
+    "source_step": "v4/assets/step/ISO_608_Ball_Bearing.step",
+    "size_mm": [
+      22.0,
+      22.0,
+      7.0
+    ],
+    "vertices": 1024,
+    "triangles": 1008,
+    "bytes": 24392
+  }
+}
