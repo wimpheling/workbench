@@ -656,8 +656,13 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     bot_pocket_zc = (bot_pocket_z0 + bot_pocket_z1) / 2.0
 
     # 1) 4 Top + 4 Bottom horizontal perimeter corner brackets (physically join front/back <-> left/right rails)
-    # Offset 2.4 mm in X when CJP3030L flat 2.0 mm steel L-gussets are mounted on the inner X=0 / X=W faces.
-    cjp_x_off = 2.4 if corner_hw_id == "CJP3030L" else 0.1
+    # Offset 2.4 mm on the gusseted inner face when CJP3030L flat 2.0 mm steel L-gussets are bolted flush inside.
+    cjp_on_side = corner_hw_id == "CJP3030L" and post_prof.height_mm >= 55.0
+    cjp_on_outer_side = corner_hw_id == "CJP3030L" and post_prof.height_mm < 55.0
+    cjp_x_off = 2.4 if cjp_on_side else 0.1
+    cjp_y_off = 0.1
+    side_wall_gap = 2.6 if cjp_on_outer_side else 0.5
+    left_door_clear = 3.0 if cjp_on_outer_side else 2.0
     for cname, sx_s, sy_s, h_rot in [
         ("fl", 1, 1, (0.0, 90.0, 0.0)),
         ("fr", -1, 1, (0.0, 90.0, 90.0)),
@@ -665,7 +670,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         ("rr", -1, -1, (0.0, 90.0, 180.0)),
     ]:
         hx = (b_leg / 2.0 + cjp_x_off) if sx_s == 1 else (W - b_leg / 2.0 - cjp_x_off)
-        hy = (b_leg / 2.0 + 0.1) if sy_s == 1 else (D - b_leg / 2.0 - 0.1)
+        hy = (b_leg / 2.0 + cjp_y_off) if sy_s == 1 else (D - b_leg / 2.0 - cjp_y_off)
         visual_parts.append(
             VisualPart(
                 id=f"hw-top-corner-{cname}",
@@ -702,18 +707,22 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 explode_dir=(sx_s * -35.0, sy_s * -35.0, -50.0),
             )
         )
-        # Real Wolweiss CJP3030L 88x88x2.0 mm 5-hole steel L-gusset plates on inner corner faces
-        if corner_hw_id == "CJP3030L":
+        # Real Wolweiss CJP3030L 88x88x2.0 mm 5-hole steel L-gusset plates bolted FLUSH across the
+        # post-to-rail butt seam with ALL 5 M6 bolt holes centered on the actual 30 mm T-slot tracks!
+        if cjp_on_side:
+            # On 3060-full: inner post face is at X=0 / X=W, inner slot center is at Y=+15 / D-15,
+            # rail slot centers are at Z=-15 (bot) / side_hdr_z_bot+15 (top).
+            # Plate spans Y in [1, 89] (front) / [D-89, D-1] (rear) and Z in [-29, 59] (bot) / [z_bot-59, z_bot+29] (top).
             gx = 1.1 if sx_s == 1 else (W - 1.1)
-            gy = (post_y_front_inner + 44.5) if sy_s == 1 else (post_y_rear_inner - 44.5)
+            gy = 45.0 if sy_s == 1 else (D - 45.0)
             for vtag, gz, g_rot in (
-                ("t", side_hdr_z_bot - 44.5, (0.0, 90.0, 0.0) if sy_s == 1 else (180.0, 90.0, 0.0)),
-                ("b", z_frame_bot_inner + 44.5, (0.0, -90.0, 0.0) if sy_s == 1 else (180.0, -90.0, 0.0)),
+                ("t", side_hdr_z_bot - 15.0, (180.0, 90.0, 0.0) if sy_s == 1 else (0.0, 90.0, 0.0)),
+                ("b", z_frame_bot_inner + 15.0, (180.0, -90.0, 0.0) if sy_s == 1 else (0.0, -90.0, 0.0)),
             ):
                 visual_parts.append(
                     VisualPart(
                         id=f"hw-cjp-{cname}-{vtag}",
-                        name=f"Wolweiss CJP3030L 5-hole steel L-gusset plate ({cname.upper()}-{vtag.upper()})",
+                        name=f"Wolweiss CJP3030L 5-hole steel L-gusset plate ({cname.upper()}-{vtag.upper()}) — bridges post & side rail",
                         category="hardware",
                         assembly="joinery",
                         center_mm=(gx, gy, gz),
@@ -725,7 +734,34 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         step_source_file="v4/assets/step/CJP3030L.stp",
                         mass_kg=0.095,
                         provenance="verified-spec",
-                        explode_dir=(sx_s * -25.0, sy_s * -25.0, 45.0 if vtag == "t" else -45.0),
+                        explode_dir=(sx_s * 35.0, 0.0, 0.0),
+                    )
+                )
+        elif cjp_on_outer_side:
+            # On 3030 posts: mount flush on the OUTER left/right frame face (X=-p-1.1 / X=W+p+1.1) bridging
+            # the corner post (Y in [-30,0] / [D,D+30]) & side rail (Y in [0,D]) with ALL 5 bolt holes on the real 30 mm T-slots!
+            gx = (-p - 1.1) if sx_s == 1 else (W + p + 1.1)
+            gy = 15.0 if sy_s == 1 else (D - 15.0)
+            for vtag, gz, g_rot in (
+                ("t", side_hdr_z_bot - 15.0, (180.0, 90.0, 0.0) if sy_s == 1 else (0.0, 90.0, 0.0)),
+                ("b", z_frame_bot_inner + 15.0, (180.0, -90.0, 0.0) if sy_s == 1 else (0.0, -90.0, 0.0)),
+            ):
+                visual_parts.append(
+                    VisualPart(
+                        id=f"hw-cjp-{cname}-{vtag}",
+                        name=f"Wolweiss CJP3030L 5-hole steel L-gusset plate ({cname.upper()}-{vtag.upper()}) — outer post & side rail",
+                        category="hardware",
+                        assembly="joinery",
+                        center_mm=(gx, gy, gz),
+                        size_mm=(2.0, 88.0, 88.0),
+                        rotation_deg=g_rot,
+                        color="#eab308",
+                        catalog_id="CJP3030L",
+                        step_mesh_id="CJP3030L",
+                        step_source_file="v4/assets/step/CJP3030L.stp",
+                        mass_kg=0.095,
+                        provenance="verified-spec",
+                        explode_dir=(-sx_s * 35.0, 0.0, 0.0),
                     )
                 )
 
@@ -894,7 +930,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         "wall-right-front",
         "Right fixed wall (front bay)",
         wall_cat,
-        (x_r + half + wt / 2.0 + 0.5, (rf_y0 + rf_y1) / 2.0, wall_z_c),
+        (x_r + half + wt / 2.0 + side_wall_gap, (rf_y0 + rf_y1) / 2.0, wall_z_c),
         (wt, rf_y1 - rf_y0, wall_h),
         "x",
         "walls",
@@ -917,7 +953,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         "wall-right-rear",
         "Right fixed wall (rear bay, 240×80 mm CNC acoustic intake cutout)",
         wall_cat,
-        (x_r + half + wt / 2.0 + 0.5, rr_yc, wall_z_c),
+        (x_r + half + wt / 2.0 + side_wall_gap, rr_yc, wall_z_c),
         (wt, rr_len_y, wall_h),
         "x",
         "walls",
@@ -936,7 +972,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             name="3D-printed TPU 95A acoustic intake flange gasket (270×110×4 mm)",
             category="printed",
             assembly="walls",
-            center_mm=(x_r + half + wt + 3.0, rr_yc, inlet_z),
+            center_mm=(x_r + half + side_wall_gap + wt + 2.5, rr_yc, inlet_z),
             size_mm=(4.0, inlet_w + 30.0, inlet_h + 30.0),
             color="#0f172a",
             catalog_id="AIR-INTAKE-LABYRINTH-KIT",
@@ -951,7 +987,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             name="CNC-cut 3-turn plywood acoustic intake maze lined with 15 mm foam (72 mm deep)",
             category="airflow",
             assembly="walls",
-            center_mm=(x_r + half + wt + 39.5, rr_yc, inlet_z),
+            center_mm=(x_r + half + side_wall_gap + wt + 39.0, rr_yc, inlet_z),
             size_mm=(68.0, inlet_w + 30.0, 260.0),
             color="#34d399",
             opacity=0.82,
@@ -984,7 +1020,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         "wall-left-front",
         "Left fixed wall (front half)",
         wall_cat,
-        (x_l - half - wt / 2.0 - 0.5, (lf_y0 + lf_y1) / 2.0, wall_z_c),
+        (x_l - half - wt / 2.0 - side_wall_gap, (lf_y0 + lf_y1) / 2.0, wall_z_c),
         (wt, lf_y1 - lf_y0, wall_h),
         "x",
         "walls",
@@ -1373,9 +1409,9 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             bf_z_c = 6.0 + leaf_h / 2.0
             track_z_c = side_hdr_z_bot - 19.0  # Z in [side_hdr_z_bot-36, side_hdr_z_bot-2]
             if is_left:
-                pivot = (-p - 2.0, D - 2.0, bf_z_c)
-                c_a = (-p - 17.0, D - 2.0 - leaf_a_w / 2.0, bf_z_c)
-                c_b = (-p - 17.0, D - 2.0 - leaf_a_w - leaf_b_w / 2.0, bf_z_c)
+                pivot = (-p - left_door_clear, D - 2.0, bf_z_c)
+                c_a = (-p - 15.0 - left_door_clear, D - 2.0 - leaf_a_w / 2.0, bf_z_c)
+                c_b = (-p - 15.0 - left_door_clear, D - 2.0 - leaf_a_w - leaf_b_w / 2.0, bf_z_c)
                 hdr_id = "rail-left-top-1" if len(left_top_chain) > 2 else "rail-left-top-0"
                 # Track cleanly between left-midpost & vertical corner bracket at rear-left post
                 tr_y0 = y_left_mid + post_prof.height_mm / 2.0 + 2.0
@@ -1660,8 +1696,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             )
             sw_z_c = 6.0 + leaf_h / 2.0
             if is_left:
-                pivot = (-p - 2.0, y_left_mid + half + 4.0, sw_z_c)
-                center = (-p - 17.0, y_left_mid + half + 4.0 + leaf_w / 2.0, sw_z_c)
+                pivot = (-p - left_door_clear, y_left_mid + half + 4.0, sw_z_c)
+                center = (-p - 15.0 - left_door_clear, y_left_mid + half + 4.0 + leaf_w / 2.0, sw_z_c)
             else:
                 pivot = (x_back_mid + half + 4.0, D + p + 2.0, sw_z_c)
                 center = (x_back_mid + half + 4.0 + leaf_w / 2.0, D + p + 17.0, sw_z_c)
@@ -1813,8 +1849,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 + 0.75
             )
             if is_left:
-                pivot = (-p - 2.0, y_left_mid + half + open_w / 2.0, lf_z_c)
-                center = (-p - 17.0, y_left_mid + half + open_w / 2.0, lf_z_c)
+                pivot = (-p - left_door_clear, y_left_mid + half + open_w / 2.0, lf_z_c)
+                center = (-p - 15.0 - left_door_clear, y_left_mid + half + open_w / 2.0, lf_z_c)
                 glz_sz = (4.0, panel_w - 60.0, panel_h - 60.0)
                 segs = [
                     ("stile-1", (center[0], center[1] - panel_w / 2.0 + 15.0, center[2]), (30.0, 30.0, panel_h)),
@@ -1891,7 +1927,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 )
             # Frame-mounted bottom resting U-channel ledge seated cleanly below door & outside bottom rail
             ledge_c = (
-                (-p - 18.0, center[1], -3.0)
+                (-p - 17.0 - left_door_clear, center[1], -3.0)
                 if is_left
                 else (center[0], D + p + 18.0, -3.0)
             )
@@ -1962,8 +1998,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             vhb_z_c = 10.0 + panel_h / 2.0
             mass_a = (panel_w * panel_h / 1e6) * (side_glz.thickness_mm / 1000.0) * side_glz.density_kg_per_m3 + 0.35
             if is_left:
-                pivot = (-p - 2.0, y_left_mid + half + open_w / 2.0, vhb_z_c)
-                center = (-p - 4.0, y_left_mid + half + open_w / 2.0, vhb_z_c)
+                pivot = (-p - left_door_clear, y_left_mid + half + open_w / 2.0, vhb_z_c)
+                center = (-p - 2.0 - left_door_clear, y_left_mid + half + open_w / 2.0, vhb_z_c)
                 size = (4.0, panel_w, panel_h)
             else:
                 pivot = (x_back_mid + half + open_w / 2.0, D + p + 2.0, vhb_z_c)
@@ -2009,7 +2045,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 )
             # Bottom drop-in U-channel ledge seated cleanly below Lexan & outside bottom frame rail
             ledge_c = (
-                (-p - 10.0, center[1], -2.0)
+                (-p - 9.0 - left_door_clear, center[1], -2.0)
                 if is_left
                 else (center[0], D + p + 10.0, -2.0)
             )
@@ -2101,7 +2137,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         else:  # sliding-exterior
             # Exterior 1D straight sliding door: 30x30 framed Lexan (zero holes!) riding on
             # top & bottom exterior aluminium tracks cleanly outside the fixed wall plane (5 mm air gap).
-            sl_offset = p + wt + 21.0  # inner door face sits 6 mm outside fixed wall outer face
+            sl_offset = p + side_wall_gap + wt + 20.5  # inner door face sits 5.5 mm outside fixed wall outer face
             leaf_h = side_hdr_z_bot - 36.0
             sl_z_c = 12.0 + leaf_h / 2.0  # Z in [12, side_hdr_z_bot - 24]
             track_top_z = side_hdr_z_bot + 16.0  # Z in [side_hdr_z_bot+5, side_hdr_z_bot+27]
