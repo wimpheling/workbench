@@ -36,6 +36,16 @@ PARTS = [
 ]
 
 
+# Extrusion profiles: normalized to unit length (1.0 m along X), narrow width along Y, tall height along Z.
+# (mesh_id, step_path, pre_rot_deg, cross_scale_yz, duplicate_shift_z_mm, tol, ang)
+EXTRUSIONS = [
+    ("AST03003004", ROOT / "v3/backend/enclosure/assets/AST03003004.step", (90.0, 90.0, 0.0), 1.0, 0.0, 0.5, 0.35),
+    ("AST03006006", ROOT / "v3/backend/enclosure/assets/AST03006006.step", (90.0, 90.0, 0.0), 1.0, 0.0, 0.5, 0.35),
+    ("AST06006008", ROOT / "v3/backend/enclosure/assets/AST03006006.step", (90.0, 90.0, 0.0), 1.0, 30.0, 0.6, 0.4),
+    ("AST04004004", ROOT / "v3/backend/enclosure/assets/AST03003004.step", (90.0, 90.0, 0.0), 40.0 / 30.0, 0.0, 0.5, 0.35),
+]
+
+
 def _rot_xyz(pt: tuple[float, float, float], deg: tuple[float, float, float]) -> tuple[float, float, float]:
     x, y, z = pt
     rx, ry, rz = (math.radians(a) for a in deg)
@@ -51,6 +61,41 @@ def _rot_xyz(pt: tuple[float, float, float], deg: tuple[float, float, float]) ->
     return (x, y, z)
 
 
+def _write_mesh(
+    out_bin: Path,
+    verts_eng: list[tuple[float, float, float]],
+    tris: list[tuple[int, int, int]],
+    unit_x: bool = False,
+) -> tuple[list[float], int]:
+    xs = [v[0] for v in verts_eng]
+    ys = [v[1] for v in verts_eng]
+    zs = [v[2] for v in verts_eng]
+    cx = (min(xs) + max(xs)) / 2.0
+    cy = (min(ys) + max(ys)) / 2.0
+    cz = (min(zs) + max(zs)) / 2.0
+    sx = max(xs) - min(xs)
+    sy = max(ys) - min(ys)
+    sz = max(zs) - min(zs)
+
+    pos_floats: list[float] = []
+    for vx, vy, vz in verts_eng:
+        x_m = ((vx - cx) / sx) if (unit_x and sx > 1e-6) else ((vx - cx) / 1000.0)
+        pos_floats.append(x_m)
+        pos_floats.append((vz - cz) / 1000.0)
+        pos_floats.append(-(vy - cy) / 1000.0)
+
+    idx_ints: list[int] = []
+    for a, b, c in tris:
+        idx_ints.extend((int(a), int(b), int(c)))
+
+    with out_bin.open("wb") as f:
+        f.write(struct.pack("<II", len(verts_eng), len(idx_ints)))
+        f.write(struct.pack(f"<{len(pos_floats)}f", *pos_floats))
+        f.write(struct.pack(f"<{len(idx_ints)}I", *idx_ints))
+
+    return [round(1000.0 if unit_x else sx, 2), round(sy, 2), round(sz, 2)], out_bin.stat().st_size
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict[str, object]] = {}
@@ -59,47 +104,51 @@ def main() -> None:
         sh = cq.importers.importStep(str(step_path))
         verts_raw, tris = sh.val().tessellate(tol, ang)
         verts_eng = [_rot_xyz((float(v.x), float(v.y), float(v.z)), pre_rot) for v in verts_raw]
-
-        xs = [v[0] for v in verts_eng]
-        ys = [v[1] for v in verts_eng]
-        zs = [v[2] for v in verts_eng]
-        cx = (min(xs) + max(xs)) / 2.0
-        cy = (min(ys) + max(ys)) / 2.0
-        cz = (min(zs) + max(zs)) / 2.0
-        sx = max(xs) - min(xs)
-        sy = max(ys) - min(ys)
-        sz = max(zs) - min(zs)
-
-        # Center at (0,0,0) and store in Three.js metres: (x_eng/1000, z_eng/1000, -y_eng/1000)
-        pos_floats: list[float] = []
-        for vx, vy, vz in verts_eng:
-            pos_floats.append((vx - cx) / 1000.0)
-            pos_floats.append((vz - cz) / 1000.0)
-            pos_floats.append(-(vy - cy) / 1000.0)
-
-        idx_ints: list[int] = []
-        for a, b, c in tris:
-            idx_ints.extend((int(a), int(b), int(c)))
-
-        # Binary format: uint32 n_verts, uint32 n_indices, float32[n_verts*3] positions, uint32[n_indices] indices
         out_bin = OUT_DIR / f"{mesh_id}.bin"
-        with out_bin.open("wb") as f:
-            f.write(struct.pack("<II", len(verts_eng), len(idx_ints)))
-            f.write(struct.pack(f"<{len(pos_floats)}f", *pos_floats))
-            f.write(struct.pack(f"<{len(idx_ints)}I", *idx_ints))
-
+        size_mm, nbytes = _write_mesh(out_bin, verts_eng, tris, unit_x=False)
         rel_src = str(step_path.relative_to(ROOT))
         manifest[mesh_id] = {
             "file": f"{mesh_id}.bin",
             "source_step": rel_src,
-            "size_mm": [round(sx, 2), round(sy, 2), round(sz, 2)],
+            "kind": "hardware",
+            "size_mm": size_mm,
             "vertices": len(verts_eng),
             "triangles": len(tris),
-            "bytes": out_bin.stat().st_size,
+            "bytes": nbytes,
         }
         print(
-            f"{mesh_id:10s}: size=({sx:5.1f}×{sy:5.1f}×{sz:5.1f})mm  "
-            f"tris={len(tris):5d}  bin={out_bin.stat().st_size/1024:5.1f} KB  ({rel_src})"
+            f"{mesh_id:12s}: size=({size_mm[0]:6.1f}×{size_mm[1]:5.1f}×{size_mm[2]:5.1f})mm  "
+            f"tris={len(tris):5d}  bin={nbytes/1024:5.1f} KB  ({rel_src})"
+        )
+
+    for mesh_id, step_path, pre_rot, cross_scale, dup_z, tol, ang in EXTRUSIONS:
+        sh = cq.importers.importStep(str(step_path))
+        solid = sh.val()
+        if dup_z > 0.0:
+            # Build exact 8-slot 60x60 profile by uniting two parallel 30x60 slot-8 profiles
+            s1 = solid.translate(cq.Vector(0, 0, -dup_z / 2.0))
+            s2 = solid.translate(cq.Vector(0, 0, dup_z / 2.0))
+            solid = s1.fuse(s2)
+        verts_raw, tris = solid.tessellate(tol, ang)
+        verts_eng = []
+        for v in verts_raw:
+            rx, ry, rz = _rot_xyz((float(v.x), float(v.y), float(v.z)), pre_rot)
+            verts_eng.append((rx, ry * cross_scale, rz * cross_scale))
+        out_bin = OUT_DIR / f"{mesh_id}.bin"
+        size_mm, nbytes = _write_mesh(out_bin, verts_eng, tris, unit_x=True)
+        rel_src = str(step_path.relative_to(ROOT))
+        manifest[mesh_id] = {
+            "file": f"{mesh_id}.bin",
+            "source_step": rel_src,
+            "kind": "extrusion",
+            "size_mm": size_mm,
+            "vertices": len(verts_eng),
+            "triangles": len(tris),
+            "bytes": nbytes,
+        }
+        print(
+            f"{mesh_id:12s}: size=({size_mm[0]:6.1f}×{size_mm[1]:5.1f}×{size_mm[2]:5.1f})mm  "
+            f"tris={len(tris):5d}  bin={nbytes/1024:5.1f} KB  ({rel_src})"
         )
 
     (OUT_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

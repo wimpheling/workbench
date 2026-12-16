@@ -51,6 +51,7 @@ interface StepMeshEntry {
   geometry: THREE.BufferGeometry;
   sizeMm: [number, number, number];
   sourceStep: string;
+  kind?: string;
 }
 
 const stepMeshCache = new Map<string, StepMeshEntry>();
@@ -64,7 +65,7 @@ function ensureStepMeshesLoaded(): Promise<void> {
       if (!res.ok) return;
       const manifest = (await res.json()) as Record<
         string,
-        { file: string; source_step: string; size_mm: [number, number, number] }
+        { file: string; source_step: string; kind?: string; size_mm: [number, number, number] }
       >;
       await Promise.all(
         Object.entries(manifest).map(async ([meshId, info]) => {
@@ -84,6 +85,7 @@ function ensureStepMeshesLoaded(): Promise<void> {
             geometry: geom,
             sizeMm: info.size_mm,
             sourceStep: info.source_step,
+            kind: info.kind,
           });
         })
       );
@@ -232,7 +234,9 @@ export default function Viewport3D(props: Viewport3DProps) {
       const sy = vp.size_mm[2] / 1000;
       const sz = vp.size_mm[1] / 1000;
 
-      const stepEntry = vp.step_mesh_id ? stepMeshCache.get(vp.step_mesh_id) : undefined;
+      const lookupId =
+        vp.step_mesh_id ?? (vp.category === "extrusion" && vp.catalog_id ? vp.catalog_id : null);
+      const stepEntry = lookupId ? stepMeshCache.get(lookupId) : undefined;
       const geom = stepEntry
         ? stepEntry.geometry
         : vp.shape === "cylinder"
@@ -242,8 +246,26 @@ export default function Viewport3D(props: Viewport3DProps) {
       const baseColor = new THREE.Color(vp.color);
       const mat = new THREE.MeshStandardMaterial({
         color: baseColor.clone(),
-        roughness: stepEntry ? 0.34 : vp.category === "extrusion" ? 0.36 : vp.category === "glazing" ? 0.14 : 0.68,
-        metalness: stepEntry ? 0.62 : vp.category === "extrusion" ? 0.56 : vp.category === "hardware" ? 0.45 : 0.08,
+        roughness:
+          stepEntry?.kind === "extrusion"
+            ? 0.30
+            : stepEntry
+              ? 0.34
+              : vp.category === "extrusion"
+                ? 0.36
+                : vp.category === "glazing"
+                  ? 0.14
+                  : 0.68,
+        metalness:
+          stepEntry?.kind === "extrusion"
+            ? 0.68
+            : stepEntry
+              ? 0.62
+              : vp.category === "extrusion"
+                ? 0.56
+                : vp.category === "hardware"
+                  ? 0.45
+                  : 0.08,
         transparent: vp.opacity < 0.99,
         opacity: vp.opacity,
         depthWrite: vp.opacity >= 0.85,
@@ -253,16 +275,35 @@ export default function Viewport3D(props: Viewport3DProps) {
       mesh.userData.part = vp;
       if (stepEntry) {
         mesh.userData.sharedGeom = true;
-        // Preserve authentic vendor STEP proportions (uniform scale when size_mm targets larger variant like GN 237 60x60)
-        if (vp.step_mesh_id === "GN237") {
-          mesh.scale.setScalar(1.65);
-        } else if (vp.step_mesh_id === "CBR3030" && Math.max(...vp.size_mm) >= 38) {
-          mesh.scale.setScalar(1.22);
-        } else if (vp.step_mesh_id === "GN115") {
-          mesh.scale.setScalar(0.68);
-        }
-        if (vp.rotation_deg && (vp.rotation_deg[0] || vp.rotation_deg[1] || vp.rotation_deg[2])) {
-          mesh.quaternion.copy(engRotToQuat(vp.rotation_deg));
+        if (stepEntry.kind === "extrusion") {
+          // Canonical extrusion mesh: unit 1.0 m along eng X, narrow width along eng Y, tall height along eng Z
+          const [ex, ey, ez] = vp.size_mm;
+          let lenM: number;
+          let rot: [number, number, number];
+          if (ex >= ey && ex >= ez) {
+            lenM = ex / 1000;
+            rot = ez >= ey ? [0, 0, 0] : [90, 0, 0];
+          } else if (ey >= ex && ey >= ez) {
+            lenM = ey / 1000;
+            rot = ez >= ex ? [0, 0, 90] : [90, 0, 90];
+          } else {
+            lenM = ez / 1000;
+            rot = ex >= ey ? [0, -90, 0] : [0, -90, 90];
+          }
+          mesh.scale.set(lenM, 1, 1);
+          mesh.quaternion.copy(engRotToQuat(rot));
+        } else {
+          // Preserve authentic vendor STEP proportions
+          if (lookupId === "GN237") {
+            mesh.scale.setScalar(1.65);
+          } else if (lookupId === "CBR3030" && Math.max(...vp.size_mm) >= 38) {
+            mesh.scale.setScalar(1.22);
+          } else if (lookupId === "GN115") {
+            mesh.scale.setScalar(0.68);
+          }
+          if (vp.rotation_deg && (vp.rotation_deg[0] || vp.rotation_deg[1] || vp.rotation_deg[2])) {
+            mesh.quaternion.copy(engRotToQuat(vp.rotation_deg));
+          }
         }
       }
       const worldPos = toThree(vp.center_mm);

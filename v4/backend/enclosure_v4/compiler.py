@@ -227,6 +227,13 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
         return jid
 
+    _EXT_STEP_FILES: dict[str, str] = {
+        "AST03003004": "v3/backend/enclosure/assets/AST03003004.step",
+        "AST03006006": "v3/backend/enclosure/assets/AST03006006.step",
+        "AST06006008": "v3/backend/enclosure/assets/AST03006006.step",
+        "AST04004004": "v3/backend/enclosure/assets/AST03003004.step",
+    }
+
     def add_physical_extrusion(
         bar_id: str,
         name: str,
@@ -249,6 +256,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 size_mm=size_mm,
                 color=color,
                 catalog_id=cat_id,
+                step_mesh_id=cat_id if cat_id in _EXT_STEP_FILES else None,
+                step_source_file=_EXT_STEP_FILES.get(cat_id),
                 mass_kg=round((length / 1000.0) * prof.mass_kg_per_m, 2),
                 provenance=prof.provenance,
                 explode_dir=explode_dir,
@@ -1073,6 +1082,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     color="#cbd5e1",
                     motion_group=mg,
                     catalog_id="AST03003004",
+                    step_mesh_id="AST03003004",
+                    step_source_file="v3/backend/enclosure/assets/AST03003004.step",
                     mass_kg=round((max(sx, sz) / 1000.0) * door_frame_prof.mass_kg_per_m, 2),
                     provenance="verified-spec",
                     explode_dir=(0.0, -220.0, 0.0),
@@ -1461,6 +1472,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         color="#cbd5e1",
                         motion_group=f"{side}-a",
                         catalog_id="AST03003004",
+                        step_mesh_id="AST03003004",
+                        step_source_file="v3/backend/enclosure/assets/AST03003004.step",
                         mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
                         provenance="verified-spec",
                         explode_dir=exp_dir,
@@ -1583,6 +1596,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         color="#cbd5e1",
                         motion_group=f"{side}-a",
                         catalog_id="AST03003004",
+                        step_mesh_id="AST03003004",
+                        step_source_file="v3/backend/enclosure/assets/AST03003004.step",
                         mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
                         provenance="verified-spec",
                         explode_dir=exp_dir,
@@ -1951,6 +1966,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                         color="#cbd5e1",
                         motion_group=f"{side}-a",
                         catalog_id="AST03003004",
+                        step_mesh_id="AST03003004",
+                        step_source_file="v3/backend/enclosure/assets/AST03003004.step",
                         mass_kg=round(max(seg_sz) / 1000.0 * door_frame_prof.mass_kg_per_m, 2),
                         provenance="verified-spec",
                         explode_dir=exp_dir,
