@@ -4,6 +4,7 @@ import type { BomLineItem, VariantEvaluation } from "../types";
 
 export interface BomPageProps {
   evaluation: VariantEvaluation;
+  onOpenAssembly?: () => void;
 }
 
 export default function BomPage(props: BomPageProps) {
@@ -432,6 +433,30 @@ export default function BomPage(props: BomPageProps) {
 
       {/* Dynamic Assembly Guide */}
       <Show when={viewMode() === "assembly"}>
+        <Show when={props.onOpenAssembly}>
+          <div
+            class="card"
+            style={{
+              "margin-bottom": "12px",
+              display: "flex",
+              "justify-content": "space-between",
+              "align-items": "center",
+              gap: "12px",
+              "flex-wrap": "wrap",
+            }}
+          >
+            <div>
+              <strong>Interactive 3D Visual Assembly Studio</strong>
+              <div style={{ "font-size": "12px", color: "var(--muted)", "margin-top": "2px" }}>
+                Step through all 7 build stages in 3D with drop-in part insertion, interactive
+                workshop checklists, and clickable STEP part lists.
+              </div>
+            </div>
+            <button class="btn primary" onClick={() => props.onOpenAssembly?.()}>
+              Open Interactive 3D Visual Assembly →
+            </button>
+          </div>
+        </Show>
         <div class="assembly-grid">
           <For each={props.evaluation.bom.assembly_steps}>
             {(step) => (

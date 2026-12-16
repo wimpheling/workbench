@@ -106,6 +106,55 @@ def _scale_range(r: RangeValue, factor: float) -> RangeValue:
     )
 
 
+def _classify_assembly_step(vp: VisualPart) -> int:
+    """Deterministically assign every VisualPart to workshop assembly step 1..7."""
+    pid = vp.id
+    asm = vp.assembly
+
+    # Step 7: Commissioning reference machine
+    if vp.category == "reference" or pid.startswith("ref-"):
+        return 7
+
+    # Step 5: Doors, tracks, articulated hinges, handles & latches
+    if asm in ("front-left", "front-right", "left-rear", "back-right"):
+        return 5
+
+    # Step 4: Rear electrical, E-STOP cradle & Ø50 mm TPU cable grommet
+    if asm == "rear-electrical" or pid.startswith("elec-"):
+        return 4
+
+    # Step 3: Fixed shear walls & right-wall CNC acoustic intake maze / G4 filter
+    if pid.startswith(("wall-", "airflow-")) or asm == "walls":
+        return 3
+
+    # Step 1: Base perimeter frame rails & bottom corner joinery
+    if (
+        (pid.startswith("rail-") and pid.endswith("-bot"))
+        or pid.startswith("hw-bot-corner-")
+        or (pid.startswith("hw-cjp-") and pid.endswith("-b"))
+    ):
+        return 1
+
+    # Step 2: Vertical posts, top perimeter rails, roof beams/dividers & frame brackets
+    if (
+        pid.startswith(("post-", "roof-bar-", "roof-centre-"))
+        or (pid.startswith("rail-") and pid.endswith("-top"))
+        or pid.startswith(("hw-post-", "hw-midpost-", "hw-roofbar-", "hw-top-corner-"))
+        or (pid.startswith("hw-cjp-") and pid.endswith("-t"))
+    ):
+        return 2
+
+    # Step 6: Overhead swivel/boom/Y-rails, roof panels, roof bolts/clamps & 90° exhaust bulkhead
+    if (
+        asm == "hose"
+        or pid.startswith(("hose-", "roof-panel-", "roof-bolt-", "roof-clamp-"))
+        or asm == "roof"
+    ):
+        return 6
+
+    return 2
+
+
 def compile_variant(variant: VariantSpec) -> DesignGraph:
     """Compile a declarative VariantSpec into a complete, detailed DesignGraph."""
     dims = variant.dimensions
@@ -2555,6 +2604,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         com = (W / 2.0, D / 2.0, H / 2.0)
 
     rev = hashlib.sha256(variant.model_dump_json().encode()).hexdigest()[:12]
+
+    visual_parts = [
+        vp.model_copy(update={"assembly_step": _classify_assembly_step(vp)})
+        for vp in visual_parts
+    ]
 
     return DesignGraph(
         revision=rev,

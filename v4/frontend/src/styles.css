@@ -644,3 +644,401 @@ tr.selected-row td {
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   gap: 12px;
 }
+
+/* ---------------- Interactive 3D Assembly Studio ---------------- */
+.assembly-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.assembly-timeline-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assembly-timeline-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.assembly-timeline-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.step-pills-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 1120px) {
+  .step-pills-row {
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  }
+}
+
+.step-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.step-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.step-pill.passed {
+  color: #cbd5e1;
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.step-pill.active {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: var(--accent);
+  color: var(--text);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.step-pill.complete .step-pill-num {
+  background: var(--pass);
+  color: #04101a;
+  border-color: var(--pass);
+}
+
+.step-pill.active .step-pill-num {
+  background: var(--accent);
+  color: #04101a;
+  border-color: var(--accent);
+}
+
+.step-pill.active.complete .step-pill-num {
+  background: var(--pass);
+  color: #04101a;
+  border-color: var(--pass);
+}
+
+.step-pill-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.step-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assembly-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.assembly-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  transition: width 0.24s ease;
+}
+
+.assembly-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) 460px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1180px) {
+  .assembly-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+.assembly-viewport-card {
+  height: calc(100vh - 220px);
+  min-height: 560px;
+}
+
+.assembly-viewport-card .hud-group .btn {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.assembly-right-rail {
+  max-height: calc(100vh - 220px);
+}
+
+.assembly-dropin-hud {
+  gap: 12px;
+}
+
+.dropin-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 210px;
+}
+
+.dropin-label {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dropin-pct {
+  min-width: 36px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.assembly-step-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.assembly-step-details {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.assembly-sublabel {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+}
+
+.checklist-items {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.checklist-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.checklist-row:hover {
+  border-color: var(--accent);
+}
+
+.checklist-row.checked {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.08);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.checklist-row input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--pass);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.assembly-parts-table-wrap {
+  max-height: 310px;
+  overflow-y: auto;
+}
+
+.assembly-parts-table td,
+.assembly-parts-table th {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.clickable-row {
+  cursor: pointer;
+}
+
+.assembly-part-name {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.assembly-part-size {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.assembly-note-box {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-size: 12px;
+  color: #bae6fd;
+  line-height: 1.45;
+}
+
+.print-only-guide {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #111827 !important;
+    height: auto !important;
+  }
+
+  .topbar,
+  .no-print {
+    display: none !important;
+  }
+
+  .page-wrap {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  .print-only-guide {
+    display: block !important;
+    font-family: var(--font-sans);
+    color: #111827;
+  }
+
+  .print-only-guide h1 {
+    font-size: 20px;
+    margin: 0 0 6px;
+    border-bottom: 2px solid #111827;
+    padding-bottom: 6px;
+  }
+
+  .print-meta {
+    font-size: 12px;
+    color: #374151;
+    margin: 0 0 14px;
+  }
+
+  .print-step-block {
+    break-inside: avoid;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+
+  .print-step-block h2 {
+    font-size: 14px;
+    margin: 0 0 6px;
+  }
+
+  .print-step-block p {
+    font-size: 12px;
+    margin: 0 0 6px;
+    line-height: 1.45;
+  }
+
+  .print-checklist {
+    margin: 6px 0 8px;
+    padding-left: 18px;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .print-parts-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    margin-top: 6px;
+  }
+
+  .print-parts-table th,
+  .print-parts-table td {
+    border: 1px solid #d1d5db;
+    padding: 4px 6px;
+    color: #111827;
+    background: #ffffff !important;
+  }
+
+  .print-parts-table th {
+    background: #f3f4f6 !important;
+    font-weight: 700;
+  }
+}

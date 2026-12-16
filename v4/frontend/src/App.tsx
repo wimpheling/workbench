@@ -1,16 +1,19 @@
-import { For, Show, createEffect, createMemo, createSignal, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { compareVariantsApi, fetchVariantsMetadata } from "./api";
+import AssemblyPage from "./pages/AssemblyPage";
 import BomPage from "./pages/BomPage";
 import EvalsPage from "./pages/EvalsPage";
 import PreviewPage from "./pages/PreviewPage";
 import type { OptionChoice, VariantEvaluation, VariantSpec } from "./types";
 
-type PageTab = "preview" | "bom" | "evals";
+type PageTab = "preview" | "assembly" | "bom" | "evals";
 const CUSTOM_STORAGE_KEY = "workbench_v4_custom_variants";
 
 function readInitialTab(): PageTab {
   const hash = window.location.hash.replace("#", "").toLowerCase();
-  if (hash === "bom" || hash === "evals" || hash === "preview") return hash;
+  if (hash === "assembly" || hash === "bom" || hash === "evals" || hash === "preview") {
+    return hash;
+  }
   return "preview";
 }
 
@@ -39,6 +42,15 @@ export default function App() {
 
   createEffect(() => {
     window.location.hash = page();
+  });
+
+  onMount(() => {
+    const onHashChange = () => {
+      const next = readInitialTab();
+      if (next !== page()) setPage(next);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    onCleanup(() => window.removeEventListener("hashchange", onHashChange));
   });
 
   onMount(async () => {
@@ -130,6 +142,12 @@ export default function App() {
             Preview
           </button>
           <button
+            class={`nav-tab ${page() === "assembly" ? "active" : ""}`}
+            onClick={() => setPage("assembly")}
+          >
+            Assembly
+          </button>
+          <button
             class={`nav-tab ${page() === "bom" ? "active" : ""}`}
             onClick={() => setPage("bom")}
           >
@@ -197,8 +215,15 @@ export default function App() {
             />
           </Show>
 
+          <Show when={page() === "assembly" && activeEval()}>
+            <AssemblyPage evaluation={activeEval()!} />
+          </Show>
+
           <Show when={page() === "bom" && activeEval()}>
-            <BomPage evaluation={activeEval()!} />
+            <BomPage
+              evaluation={activeEval()!}
+              onOpenAssembly={() => setPage("assembly")}
+            />
           </Show>
 
           <Show when={page() === "evals"}>

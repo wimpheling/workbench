@@ -29,6 +29,10 @@ export interface Viewport3DProps {
   cameraPreset?: { id: string; seq: number };
   selectedPartId?: string | null;
   onSelectPart?: (part: VisualPart | null) => void;
+  assemblyStep?: number | null;
+  stepDropIn?: number;
+  dimPreviousSteps?: boolean;
+  highlightedPartIds?: string[];
 }
 
 /** Convert engineering mm (X right, Y rear, Z up) to Three.js metres (X right, Y up, Z front). */
@@ -160,8 +164,62 @@ function hermiteBeamPoints(
 interface MeshEntry {
   mesh: THREE.Mesh;
   part: VisualPart;
+  categoryKey: string;
   baseLocalPos: THREE.Vector3;
   baseColor: THREE.Color;
+  edgeLine?: THREE.LineSegments;
+  baseEdgeOpacity: number;
+}
+
+const DIM_SLATE_COLOR = new THREE.Color(0x475569);
+
+/** Compute a purposeful engineering drop-in vector (mm) for Assembly Studio step animations. */
+function getAssemblyDropDir(
+  part: VisualPart,
+  dims: { width_mm: number; depth_mm: number; height_mm: number }
+): [number, number, number] {
+  const [ex, ey, ez] = part.explode_dir;
+  const mag = Math.hypot(ex, ey, ez);
+
+  // Bottom brackets & lower gussets should drop in from above the tabletop (+Z), not through the table
+  if (
+    part.id.startsWith("hw-bot-corner-") ||
+    (part.id.startsWith("hw-cjp-") && part.id.endsWith("-b"))
+  ) {
+    return [ex * 1.4, ey * 1.4, Math.abs(ez) * 1.8 + 80];
+  }
+  if (
+    (part.id.startsWith("hw-post-") || part.id.startsWith("hw-midpost-")) &&
+    part.id.endsWith("-b")
+  ) {
+    const cx = dims.width_mm / 2;
+    const cy = dims.depth_mm / 2;
+    const dx = part.center_mm[0] - cx;
+    const dy = part.center_mm[1] - cy;
+    const r = Math.hypot(dx, dy) || 1;
+    return [(dx / r) * 110, (dy / r) * 110, 85];
+  }
+
+  if (mag > 1) {
+    const scale = mag < 110 ? 110 / mag : 1.0;
+    return [ex * scale, ey * scale, ez * scale];
+  }
+
+  // Fallback drop-in vectors for parts whose explode_dir is [0, 0, 0]
+  if (part.id === "rail-front-bot") return [0, -170, 55];
+  if (part.id === "rail-back-bot") return [0, 170, 55];
+  if (part.id === "rail-left-bot") return [-170, 0, 55];
+  if (part.id === "rail-right-bot") return [170, 0, 55];
+  if (part.id.startsWith("post-")) return [0, 0, 260];
+  if (part.id.startsWith("rail-") && part.id.endsWith("-top")) return [0, 0, 340];
+  if (part.category === "reference" || part.id.startsWith("ref-")) return [0, -240, 120];
+
+  const step = part.assembly_step ?? 1;
+  if (step === 2 || step === 6) return [0, 0, 240];
+  const dx = part.center_mm[0] - dims.width_mm / 2;
+  const dy = part.center_mm[1] - dims.depth_mm / 2;
+  const r = Math.hypot(dx, dy) || 1;
+  return [(dx / r) * 180, (dy / r) * 180, 60];
 }
 
 export default function Viewport3D(props: Viewport3DProps) {
@@ -180,6 +238,14 @@ export default function Viewport3D(props: Viewport3DProps) {
   const categoryGroups = new Map<string, THREE.Object3D[]>();
   const pickableMeshes: THREE.Mesh[] = [];
   const meshEntries: MeshEntry[] = [];
+  let camTransition: {
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+    startTarget: THREE.Vector3;
+    endTarget: THREE.Vector3;
+    startTime: number;
+    durationMs: number;
+  } | null = null;
 
   function clearGroup(group: THREE.Group) {
     while (group.children.length > 0) {
@@ -196,7 +262,7 @@ export default function Viewport3D(props: Viewport3DProps) {
     }
   }
 
-  function buildGeometry(ev: VariantEvaluation) {
+  function buildGeometry(ev: VariantEvaluation, resetTarget = true) {
     clearGroup(modelGroup);
     doorPivots.clear();
     categoryGroups.clear();
@@ -335,28 +401,20 @@ export default function Viewport3D(props: Viewport3DProps) {
         modelGroup.add(mesh);
       }
 
+      let edgeLine: THREE.LineSegments | undefined;
+      const baseEdgeOpacity = vp.category === "glazing" ? 0.35 : 0.42;
       if (!stepEntry && (vp.category === "extrusion" || vp.category === "glazing" || vp.category === "hardware")) {
         const edges = new THREE.EdgesGeometry(geom);
-        const line = new THREE.LineSegments(
+        edgeLine = new THREE.LineSegments(
           edges,
           new THREE.LineBasicMaterial({
             color: vp.category === "glazing" ? 0x38bdf8 : 0x1e293b,
             transparent: true,
-            opacity: vp.category === "glazing" ? 0.35 : 0.42,
+            opacity: baseEdgeOpacity,
           })
         );
-        mesh.add(line);
+        mesh.add(edgeLine);
       }
-
-      if (vp.category !== "reference") {
-        pickableMeshes.push(mesh);
-      }
-      meshEntries.push({
-        mesh,
-        part: vp,
-        baseLocalPos: mesh.position.clone(),
-        baseColor,
-      });
 
       const key =
         vp.motion_group === "roof-panels"
@@ -368,37 +426,156 @@ export default function Viewport3D(props: Viewport3DProps) {
               : vp.category === "reference"
                 ? "machine"
                 : "core";
+
+      if (vp.category !== "reference") {
+        pickableMeshes.push(mesh);
+      }
+      meshEntries.push({
+        mesh,
+        part: vp,
+        categoryKey: key,
+        baseLocalPos: mesh.position.clone(),
+        baseColor,
+        edgeLine,
+        baseEdgeOpacity,
+      });
+
       const arr = categoryGroups.get(key) ?? [];
       arr.push(mesh);
       categoryGroups.set(key, arr);
     }
 
-    controls.target.set(cx, cy, cz);
-    controls.update();
+    if (resetTarget) {
+      controls.target.set(cx, cy, cz);
+      controls.update();
+    }
+  }
+
+  function isCategoryVisible(key: string): boolean {
+    if (key === "roof") return props.showRoof;
+    if (key === "walls") return props.showWalls;
+    if (key === "hardware") return props.showHardware;
+    if (key === "machine") return props.showMachine;
+    return true;
   }
 
   function updateVisibility() {
-    for (const obj of categoryGroups.get("roof") ?? []) obj.visible = props.showRoof;
-    for (const obj of categoryGroups.get("walls") ?? []) obj.visible = props.showWalls;
-    for (const obj of categoryGroups.get("hardware") ?? []) obj.visible = props.showHardware;
-    for (const obj of categoryGroups.get("machine") ?? []) obj.visible = props.showMachine;
+    const activeStep = props.assemblyStep;
+    if (activeStep == null) {
+      for (const entry of meshEntries) {
+        entry.mesh.visible = isCategoryVisible(entry.categoryKey);
+      }
+      return;
+    }
+    for (const entry of meshEntries) {
+      const catVis = isCategoryVisible(entry.categoryKey);
+      if (entry.part.category === "reference") {
+        entry.mesh.visible = catVis && activeStep === 7;
+      } else {
+        const partStep = entry.part.assembly_step ?? 1;
+        entry.mesh.visible = catVis && partStep <= activeStep;
+      }
+    }
   }
 
   function updateExplodeAndSelection() {
-    const f = props.explodeFactor;
+    const activeStep = props.assemblyStep;
     const selId = props.selectedPartId;
+
+    if (activeStep == null) {
+      const f = props.explodeFactor;
+      for (const entry of meshEntries) {
+        const [ex, ey, ez] = entry.part.explode_dir;
+        const off = toThree([ex * f, ey * f, ez * f]);
+        entry.mesh.position.copy(entry.baseLocalPos).add(off);
+
+        const mat = entry.mesh.material as THREE.MeshStandardMaterial;
+        const wantTrans = entry.part.opacity < 0.99;
+        if (mat.transparent !== wantTrans) {
+          mat.transparent = wantTrans;
+          mat.needsUpdate = true;
+        }
+        mat.color.copy(entry.baseColor);
+        mat.opacity = entry.part.opacity;
+        mat.depthWrite = entry.part.opacity >= 0.85;
+        if (entry.edgeLine) {
+          (entry.edgeLine.material as THREE.LineBasicMaterial).opacity = entry.baseEdgeOpacity;
+        }
+        if (selId && entry.part.id === selId) {
+          mat.emissive.setHex(0x38bdf8);
+          mat.emissiveIntensity = 0.55;
+        } else {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
+        }
+      }
+      return;
+    }
+
+    const dropIn = props.stepDropIn ?? 0;
+    const dimPrev = props.dimPreviousSteps ?? true;
+    const highlightSet = new Set(props.highlightedPartIds ?? []);
+    const dims = props.evaluation.design.variant.dimensions;
+
     for (const entry of meshEntries) {
-      const [ex, ey, ez] = entry.part.explode_dir;
-      const off = toThree([ex * f, ey * f, ez * f]);
-      entry.mesh.position.copy(entry.baseLocalPos).add(off);
+      const partStep = entry.part.assembly_step ?? 1;
+      const isCurrentStep = partStep === activeStep;
+      const isPrevStep = partStep < activeStep;
+      const isSelected = Boolean(selId && entry.part.id === selId);
+      const isGroupHighlighted = highlightSet.has(entry.part.id);
+
+      if (isCurrentStep && dropIn > 0.001) {
+        const [dx, dy, dz] = getAssemblyDropDir(entry.part, dims);
+        const off = toThree([dx * dropIn, dy * dropIn, dz * dropIn]);
+        entry.mesh.position.copy(entry.baseLocalPos).add(off);
+      } else {
+        entry.mesh.position.copy(entry.baseLocalPos);
+      }
 
       const mat = entry.mesh.material as THREE.MeshStandardMaterial;
-      if (selId && entry.part.id === selId) {
-        mat.emissive = new THREE.Color(0x38bdf8);
-        mat.emissiveIntensity = 0.55;
-      } else {
-        mat.emissive = new THREE.Color(0x000000);
+      if (isPrevStep && dimPrev && !isSelected && !isGroupHighlighted) {
+        if (!mat.transparent) {
+          mat.transparent = true;
+          mat.needsUpdate = true;
+        }
+        mat.color.copy(entry.baseColor).lerp(DIM_SLATE_COLOR, activeStep === 7 ? 0.25 : 0.58);
+        mat.opacity =
+          entry.part.category === "glazing"
+            ? Math.min(entry.part.opacity, activeStep === 7 ? 0.26 : 0.14)
+            : activeStep === 7
+              ? 0.52
+              : 0.28;
+        mat.depthWrite = false;
+        mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
+        if (entry.edgeLine) {
+          (entry.edgeLine.material as THREE.LineBasicMaterial).opacity = 0.1;
+        }
+      } else {
+        const wantTrans = entry.part.opacity < 0.99;
+        if (mat.transparent !== wantTrans) {
+          mat.transparent = wantTrans;
+          mat.needsUpdate = true;
+        }
+        mat.color.copy(entry.baseColor);
+        mat.opacity = entry.part.opacity;
+        mat.depthWrite = entry.part.opacity >= 0.85;
+        if (entry.edgeLine) {
+          (entry.edgeLine.material as THREE.LineBasicMaterial).opacity = entry.baseEdgeOpacity;
+        }
+        if (isSelected) {
+          mat.emissive.setHex(0x38bdf8);
+          mat.emissiveIntensity = 0.6;
+        } else if (isGroupHighlighted) {
+          mat.emissive.setHex(0xf59e0b);
+          mat.emissiveIntensity = 0.45;
+        } else if (isCurrentStep) {
+          mat.emissive.setHex(0x38bdf8);
+          mat.emissiveIntensity = 0.14;
+        } else {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
+        }
       }
     }
   }
@@ -528,6 +705,7 @@ export default function Viewport3D(props: Viewport3DProps) {
   function updateHoseOverlay() {
     clearGroup(hoseGroup);
     if (!props.showHose) return;
+    if (props.assemblyStep != null && props.assemblyStep < 6) return;
     const frame = props.hoseFrame ?? props.evaluation.mujoco.hose_test.frames[0];
     if (!frame || frame.hose_points_mm.length < 2) return;
 
@@ -700,24 +878,68 @@ export default function Viewport3D(props: Viewport3DProps) {
     hoseGroup.add(collarMesh);
   }
 
-  function applyCameraPreset(presetId: string) {
+  function applyCameraPreset(presetId: string, immediate = false) {
     const dims = props.evaluation.design.variant.dimensions;
     const cx = dims.width_mm / 2000;
     const cy = dims.height_mm / 2000;
     const cz = -dims.depth_mm / 2000;
-    controls.target.set(cx, cy, cz);
+
+    let endTarget = new THREE.Vector3(cx, cy, cz);
+    let endPos = new THREE.Vector3(cx - 2.15, cy + 1.5, 2.4);
+
     if (presetId === "front") {
-      camera.position.set(cx, cy + 0.12, 2.95);
+      endPos = new THREE.Vector3(cx, cy + 0.12, 2.95);
     } else if (presetId === "left") {
-      camera.position.set(-3.15, cy + 0.3, cz);
+      endPos = new THREE.Vector3(-3.15, cy + 0.3, cz);
     } else if (presetId === "back") {
-      camera.position.set(cx, cy + 0.25, cz - 3.15);
+      endPos = new THREE.Vector3(cx, cy + 0.25, cz - 3.15);
     } else if (presetId === "top") {
-      camera.position.set(cx, 3.9, cz + 0.01);
-    } else {
-      camera.position.set(cx - 2.15, cy + 1.5, 2.4);
+      endPos = new THREE.Vector3(cx, 3.9, cz + 0.01);
+    } else if (presetId === "step-1") {
+      // Low oblique base perimeter view
+      endTarget = new THREE.Vector3(cx, 0.08, cz);
+      endPos = new THREE.Vector3(cx - 1.85, 0.98, 1.9);
+    } else if (presetId === "step-2") {
+      // Full structural frame iso view
+      endTarget = new THREE.Vector3(cx, cy + 0.06, cz);
+      endPos = new THREE.Vector3(cx - 2.15, cy + 1.45, 2.35);
+    } else if (presetId === "step-3") {
+      // Right-rear oblique showing fixed shear walls, green intake maze & inside G4 filter
+      endTarget = new THREE.Vector3(cx + 0.32, cy - 0.04, cz - 0.12);
+      endPos = new THREE.Vector3(cx + 2.45, cy + 0.92, cz - 1.95);
+    } else if (presetId === "step-4") {
+      // Rear-left oblique showing controller, E-STOP cradle & Ø50 mm TPU cable grommet
+      endTarget = new THREE.Vector3(cx - 0.34, cy - 0.06, cz - 0.65);
+      endPos = new THREE.Vector3(cx - 1.6, cy + 0.58, cz - 2.35);
+    } else if (presetId === "step-5") {
+      // Front-left oblique showing doors, articulated hinges & tracks
+      endTarget = new THREE.Vector3(cx - 0.08, cy, cz + 0.12);
+      endPos = new THREE.Vector3(cx - 2.05, cy + 0.68, 2.2);
+    } else if (presetId === "step-6") {
+      // High top-oblique showing 60x60 beam, swivel plate, 2-link boom, roof deck & 90° exhaust elbow
+      endTarget = new THREE.Vector3(cx, cy + 0.34, cz);
+      endPos = new THREE.Vector3(cx - 1.65, cy + 2.15, 1.55);
+    } else if (presetId === "step-7") {
+      // Wide commissioning iso view
+      endTarget = new THREE.Vector3(cx, cy, cz);
+      endPos = new THREE.Vector3(cx - 2.35, cy + 1.55, 2.6);
     }
-    controls.update();
+
+    if (immediate) {
+      camTransition = null;
+      controls.target.copy(endTarget);
+      camera.position.copy(endPos);
+      controls.update();
+    } else {
+      camTransition = {
+        startPos: camera.position.clone(),
+        endPos,
+        startTarget: controls.target.clone(),
+        endTarget,
+        startTime: performance.now(),
+        durationMs: 420,
+      };
+    }
   }
 
   onMount(() => {
@@ -737,6 +959,10 @@ export default function Viewport3D(props: Viewport3DProps) {
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
+    const onControlStart = () => {
+      camTransition = null;
+    };
+    controls.addEventListener("start", onControlStart);
 
     scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
     const key = new THREE.DirectionalLight(0xffffff, 1.05);
@@ -791,13 +1017,13 @@ export default function Viewport3D(props: Viewport3DProps) {
     updateDoors();
     updateFeaOverlay();
     updateHoseOverlay();
-    applyCameraPreset("iso");
+    applyCameraPreset(props.cameraPreset?.id ?? "iso", true);
 
     // Load real OpenCascade-tessellated vendor STEP meshes and hot-swap them into the scene
     let disposed = false;
     void ensureStepMeshesLoaded().then(() => {
       if (disposed || stepMeshCache.size === 0) return;
-      buildGeometry(props.evaluation);
+      buildGeometry(props.evaluation, false);
       updateVisibility();
       updateExplodeAndSelection();
       updateDoors();
@@ -816,6 +1042,13 @@ export default function Viewport3D(props: Viewport3DProps) {
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      if (camTransition) {
+        const t = Math.min(1, (performance.now() - camTransition.startTime) / camTransition.durationMs);
+        const ease = 1 - Math.pow(1 - t, 3);
+        camera.position.lerpVectors(camTransition.startPos, camTransition.endPos, ease);
+        controls.target.lerpVectors(camTransition.startTarget, camTransition.endTarget, ease);
+        if (t >= 1) camTransition = null;
+      }
       controls.update();
       renderer?.render(scene, camera);
     };
@@ -825,6 +1058,7 @@ export default function Viewport3D(props: Viewport3DProps) {
       disposed = true;
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      controls.removeEventListener("start", onControlStart);
       renderer?.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer?.domElement.removeEventListener("pointerup", onPointerUp);
       controls.dispose();
@@ -836,7 +1070,7 @@ export default function Viewport3D(props: Viewport3DProps) {
   createEffect(() => {
     const ev = props.evaluation;
     if (modelGroup) {
-      buildGeometry(ev);
+      buildGeometry(ev, props.cameraPreset == null);
       updateVisibility();
       updateExplodeAndSelection();
       updateDoors();
@@ -850,12 +1084,17 @@ export default function Viewport3D(props: Viewport3DProps) {
     void props.showWalls;
     void props.showHardware;
     void props.showMachine;
+    void props.assemblyStep;
     if (modelGroup) updateVisibility();
   });
 
   createEffect(() => {
     void props.explodeFactor;
     void props.selectedPartId;
+    void props.assemblyStep;
+    void props.stepDropIn;
+    void props.dimPreviousSteps;
+    void props.highlightedPartIds;
     if (modelGroup) updateExplodeAndSelection();
   });
 
@@ -884,6 +1123,7 @@ export default function Viewport3D(props: Viewport3DProps) {
   createEffect(() => {
     void props.showHose;
     void props.hoseFrame;
+    void props.assemblyStep;
     if (hoseGroup) updateHoseOverlay();
   });
 

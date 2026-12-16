@@ -134,6 +134,7 @@ export interface VisualPart {
   mass_kg: number;
   provenance: Provenance;
   explode_dir: [number, number, number];
+  assembly_step?: number;
 }
 
 export interface HoseRouteSpec {

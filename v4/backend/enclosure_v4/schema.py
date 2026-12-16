@@ -259,6 +259,7 @@ class VisualPart(BaseModel):
     mass_kg: float = 0.0
     provenance: Provenance = "datasheet-estimate"
     explode_dir: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    assembly_step: int = Field(default=1, ge=1, le=7)
 
 
 class HoseRouteSpec(BaseModel):

@@ -1176,6 +1176,13 @@
           ],
           "title": "Explode Dir",
           "type": "array"
+        },
+        "assembly_step": {
+          "default": 1,
+          "maximum": 7,
+          "minimum": 1,
+          "title": "Assembly Step",
+          "type": "integer"
         }
       },
       "required": [

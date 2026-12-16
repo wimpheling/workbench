@@ -67,6 +67,18 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
         assert ev.design.clearance.collision_pair_count == 0, (
             f"{ev.design.variant.id} has collisions: {ev.design.clearance.collision_pairs}"
         )
+        # Ensure every visual part has a valid assembly_step in 1..7 and steps 1..6 each have >= 1 physical part
+        step_counts: dict[int, int] = {s: 0 for s in range(1, 8)}
+        for vp in ev.design.visual_parts:
+            assert 1 <= vp.assembly_step <= 7, (
+                f"{ev.design.variant.id} part {vp.id} has invalid assembly_step={vp.assembly_step}"
+            )
+            if vp.category != "reference":
+                step_counts[vp.assembly_step] += 1
+        for step_num in range(1, 7):
+            assert step_counts[step_num] >= 1, (
+                f"{ev.design.variant.id} has 0 physical parts in assembly step {step_num}"
+            )
 
 
 def test_ablation_study_identifies_shear_walls_as_top_racking_fix():
