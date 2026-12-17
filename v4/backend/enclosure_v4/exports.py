@@ -377,7 +377,30 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
     lines.extend(
         [
             "",
-            "## 5. Mandatory Pre-Order Physical Checks",
+            "## 5. Self-Machined (CNC) & 3D-Printed CAD Pack (`custom-parts/`)",
+            "",
+            "Every custom part is included in this ZIP as ready-to-fabricate STEP, STL (3D print), and 1:1 mm DXF (CNC):",
+            "",
+            "- **CNC-machined (`custom-parts/cnc/`):**",
+            "  - `boom_adapter_plate_160x160x5.{step,dxf}` — 5 mm 6061-T6 aluminium plate bridging both parallel T-slots of the 60×60 central roof beam to the 155×155 mm turntable swivel.",
+            "  - `intake_acoustic_maze_270x260x68.{step,dxf}` — 3-turn birch plywood acoustic intake labyrinth (cut from 9 mm & 12 mm offcuts, line interior with 15 mm foam).",
+            "  - `mdf_spreader_plate_60x30x4.{step,dxf}` — 8× underside load-spreader plates for through-bolting the enclosure to the 20 mm MDF tabletop in compression (or substitute Ø30 mm DIN 9021 fender washers).",
+            "- **3D-printed (`custom-parts/printed/`):**",
+            "  - `boom_elbow_clevis_608.{step,stl}` — PETG (or CNC aluminium) dual SKF 608-2RS elbow bearing block for 20×20×2 mm boom tubes.",
+            "  - `intake_tpu_gasket_270x110x4.{step,stl}` — TPU 95A right-wall intake flange seal.",
+            "  - `intake_g4_filter_cassette.{step,stl}` — PETG inside-serviceable slide-in G4 filter cassette.",
+            "  - `exhaust_roof_tpu_gasket_84x4.{step,stl}`, `exhaust_roof_bulkhead_40mm.{step,stl}`, `exhaust_90deg_elbow_nilfisk.{step,stl}` — TPU 95A seal + PETG 40 mm roof exhaust bulkhead & 90° swept elbow.",
+            "  - `cable_grommet_split_50mm.{step,stl}` — TPU 95A split Ø50 mm rear cable pass-through grommet.",
+            "  - `estop_pendant_cradle.{step,stl}` — PETG Shapeoko 5 Pro E-STOP pendant cradle.",
+            "  - `turnbutton_standoff_boss.{step,stl}` — PETG T-slot alignment boss for GN 115 turn-button latches (`lift-off-vhb`).",
+            "",
+            "## 6. 20 mm MDF Tabletop Anchoring Notes",
+            "",
+            "- Never drive bare wood screws into 20 mm MDF to resist racking or door slam loads — they strip under cyclic vibration.",
+            "- Use the 8× interior `CBR3030` hold-down brackets (220 mm from each corner, ~55 mm inward from the outer edge) with `M6×45` through-bolts + `60×30×4 mm` underside spreader plates (or `Ø30 mm` DIN 9021 fender washers) + nyloc nuts, compressing the continuous `30×4 mm` closed-cell EPDM perimeter strip.",
+            "- If a table apron beam sits directly underneath a hold-down point, substitute `M6×15` hex-drive flanged threaded inserts (`Rampa SKD330`) bonded with epoxy in a `Ø8.5 mm` pilot hole.",
+            "",
+            "## 7. Mandatory Pre-Order Physical Checks",
             "",
             "- Measure actual Shapeoko 5 Pro 4×4 top-of-router/Z-carriage height at Z-home before cutting final post lengths.",
             "- Confirm Nilfisk AERO 21-21 PC hose cuff OD and dynamic bend radius before cutting roof bulkhead hole.",
@@ -390,9 +413,10 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
 
 
 def export_quotation_pack_zip(ev: VariantEvaluation) -> bytes:
-    """Bundle BOM CSV, Cut List CSV, 1:1 DXF, ISO STEP assembly, Fabrication Guide & JSON report into a ZIP."""
+    """Bundle BOM CSV, Cut List CSV, 1:1 DXF, ISO STEP assembly, custom CNC/3D-print CAD files, Fabrication Guide & JSON report into a ZIP."""
     buf = io.BytesIO()
     slug = f"{ev.design.variant.id}-{ev.design.revision}"
+    custom_root = Path(__file__).resolve().parents[2] / "assets" / "custom"
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{slug}/bom.csv", export_bom_csv(ev))
         zf.writestr(f"{slug}/cutlist.csv", export_cutlist_csv(ev))
@@ -400,6 +424,11 @@ def export_quotation_pack_zip(ev: VariantEvaluation) -> bytes:
         zf.writestr(f"{slug}/assembly.step", export_assembly_step(ev))
         zf.writestr(f"{slug}/fabrication-guide.md", export_fabrication_guide_md(ev))
         zf.writestr(f"{slug}/physics-report.json", ev.model_dump_json(indent=2))
+        if custom_root.exists():
+            for cad_file in sorted(custom_root.rglob("*")):
+                if cad_file.is_file() and cad_file.suffix.lower() in (".step", ".stp", ".stl", ".dxf"):
+                    rel = cad_file.relative_to(custom_root).as_posix()
+                    zf.write(cad_file, f"{slug}/custom-parts/{rel}")
     return buf.getvalue()
 
 

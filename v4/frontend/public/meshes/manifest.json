@@ -219,5 +219,161 @@
     "vertices": 684,
     "triangles": 668,
     "bytes": 16232
+  },
+  "BOOM_ADAPTER_PLATE": {
+    "file": "BOOM_ADAPTER_PLATE.bin",
+    "source_step": "v4/assets/custom/cnc/boom_adapter_plate_160x160x5.step",
+    "kind": "cnc",
+    "size_mm": [
+      160.0,
+      160.0,
+      5.0
+    ],
+    "vertices": 2258,
+    "triangles": 2408,
+    "bytes": 56000
+  },
+  "INTAKE_MAZE_BOX": {
+    "file": "INTAKE_MAZE_BOX.bin",
+    "source_step": "v4/assets/custom/cnc/intake_acoustic_maze_270x260x68.step",
+    "kind": "cnc",
+    "size_mm": [
+      68.0,
+      270.0,
+      260.0
+    ],
+    "vertices": 1872,
+    "triangles": 1856,
+    "bytes": 44744
+  },
+  "MDF_SPREADER_PLATE": {
+    "file": "MDF_SPREADER_PLATE.bin",
+    "source_step": "v4/assets/custom/cnc/mdf_spreader_plate_60x30x4.step",
+    "kind": "cnc",
+    "size_mm": [
+      60.0,
+      30.0,
+      4.0
+    ],
+    "vertices": 378,
+    "triangles": 360,
+    "bytes": 8864
+  },
+  "BOOM_ELBOW_CLEVIS": {
+    "file": "BOOM_ELBOW_CLEVIS.bin",
+    "source_step": "v4/assets/custom/printed/boom_elbow_clevis_608.step",
+    "kind": "printed",
+    "size_mm": [
+      42.0,
+      42.0,
+      30.0
+    ],
+    "vertices": 2516,
+    "triangles": 2480,
+    "bytes": 59960
+  },
+  "INTAKE_TPU_GASKET": {
+    "file": "INTAKE_TPU_GASKET.bin",
+    "source_step": "v4/assets/custom/printed/intake_tpu_gasket_270x110x4.step",
+    "kind": "printed",
+    "size_mm": [
+      4.0,
+      270.0,
+      110.0
+    ],
+    "vertices": 3700,
+    "triangles": 3656,
+    "bytes": 88280
+  },
+  "INTAKE_G4_CASSETTE": {
+    "file": "INTAKE_G4_CASSETTE.bin",
+    "source_step": "v4/assets/custom/printed/intake_g4_filter_cassette.step",
+    "kind": "printed",
+    "size_mm": [
+      22.0,
+      264.0,
+      105.0
+    ],
+    "vertices": 664,
+    "triangles": 616,
+    "bytes": 15368
+  },
+  "EXHAUST_TPU_GASKET": {
+    "file": "EXHAUST_TPU_GASKET.bin",
+    "source_step": "v4/assets/custom/printed/exhaust_roof_tpu_gasket_84x4.step",
+    "kind": "printed",
+    "size_mm": [
+      84.0,
+      83.97,
+      4.0
+    ],
+    "vertices": 3524,
+    "triangles": 3512,
+    "bytes": 84440
+  },
+  "EXHAUST_BULKHEAD": {
+    "file": "EXHAUST_BULKHEAD.bin",
+    "source_step": "v4/assets/custom/printed/exhaust_roof_bulkhead_40mm.step",
+    "kind": "printed",
+    "size_mm": [
+      84.0,
+      83.97,
+      46.0
+    ],
+    "vertices": 4048,
+    "triangles": 4048,
+    "bytes": 97160
+  },
+  "EXHAUST_ELBOW_90": {
+    "file": "EXHAUST_ELBOW_90.bin",
+    "source_step": "v4/assets/custom/printed/exhaust_90deg_elbow_nilfisk.step",
+    "kind": "printed",
+    "size_mm": [
+      117.0,
+      53.98,
+      78.0
+    ],
+    "vertices": 5457,
+    "triangles": 9320,
+    "bytes": 177332
+  },
+  "CABLE_GROMMET_TPU": {
+    "file": "CABLE_GROMMET_TPU.bin",
+    "source_step": "v4/assets/custom/printed/cable_grommet_split_50mm.step",
+    "kind": "printed",
+    "size_mm": [
+      64.0,
+      14.0,
+      63.96
+    ],
+    "vertices": 1516,
+    "triangles": 1496,
+    "bytes": 36152
+  },
+  "ESTOP_CRADLE": {
+    "file": "ESTOP_CRADLE.bin",
+    "source_step": "v4/assets/custom/printed/estop_pendant_cradle.step",
+    "kind": "printed",
+    "size_mm": [
+      128.0,
+      48.0,
+      154.0
+    ],
+    "vertices": 1148,
+    "triangles": 1092,
+    "bytes": 26888
+  },
+  "TURNBUTTON_BOSS": {
+    "file": "TURNBUTTON_BOSS.bin",
+    "source_step": "v4/assets/custom/printed/turnbutton_standoff_boss.step",
+    "kind": "printed",
+    "size_mm": [
+      6.4,
+      13.0,
+      18.0
+    ],
+    "vertices": 1074,
+    "triangles": 1048,
+    "bytes": 25472
   }
 }

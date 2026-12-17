@@ -127,10 +127,10 @@ def _classify_assembly_step(vp: VisualPart) -> int:
     if pid.startswith(("wall-", "airflow-")) or asm == "walls":
         return 3
 
-    # Step 1: Base perimeter frame rails & bottom corner joinery
+    # Step 1: Base perimeter frame rails, bottom corner joinery, EPDM base seal & 20 mm MDF tabletop anchors
     if (
         (pid.startswith("rail-") and pid.endswith("-bot"))
-        or pid.startswith("hw-bot-corner-")
+        or pid.startswith(("hw-bot-corner-", "hw-table-anchor-", "hw-table-spreader-", "seal-base-epdm-"))
         or (pid.startswith("hw-cjp-") and pid.endswith("-b"))
     ):
         return 1
@@ -853,6 +853,83 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 )
             )
 
+    # 5) 20 mm MDF tabletop hold-down anchoring kit:
+    # - 4 continuous 30×4 mm closed-cell EPDM perimeter seal strips underneath the bottom rails (vibration & dust seal)
+    # - 8 Wolweiss CBR3030 interior L-brackets bolted to the bottom rail lower inner T-slot (220 mm from each corner,
+    #   leaving 32–45 mm air gap to the Shapeoko footprint and 55 mm edge margin on the 20 mm MDF pane!)
+    # - 8 CNC 60×30×4 mm underside load-spreader plates beneath the 20 mm MDF so M6×45 through-bolts clamp MDF in compression
+    epdm_z = -bot_rail_h - 2.1
+    for sname, sc, ssz in [
+        ("front", (W / 2.0, y_f, epdm_z), (W + 2.0 * p, p, 4.0)),
+        ("back", (W / 2.0, y_b, epdm_z), (W + 2.0 * p, p, 4.0)),
+        ("left", (x_l, D / 2.0, epdm_z), (p, D - 0.2, 4.0)),
+        ("right", (x_r, D / 2.0, epdm_z), (p, D - 0.2, 4.0)),
+    ]:
+        visual_parts.append(
+            VisualPart(
+                id=f"seal-base-epdm-{sname}",
+                name=f"30×4 mm closed-cell EPDM base perimeter gasket ({sname} rail, acoustic & dust seal on 20 mm MDF)",
+                category="hardware",
+                assembly="joinery",
+                center_mm=sc,
+                size_mm=ssz,
+                color="#1e293b",
+                catalog_id="TABLE-ANCHOR-MDF20-KIT",
+                mass_kg=0.08,
+                provenance="datasheet-estimate",
+                explode_dir=(0.0, 0.0, -70.0),
+            )
+        )
+
+    anchor_z = -bot_rail_h + 15.1
+    spreader_z = -bot_rail_h - 26.2  # 4 mm EPDM + 20 mm MDF tabletop + half of 4 mm spreader plate
+    for aname, ax, ay, a_sz, a_rot, sp_sz, sp_rot in [
+        ("front-l", 220.0, 15.1, (26.0, 30.0, 30.0), (0.0, 0.0, 0.0), (60.0, 30.0, 4.0), (0.0, 0.0, 0.0)),
+        ("front-r", W - 220.0, 15.1, (26.0, 30.0, 30.0), (0.0, 0.0, 0.0), (60.0, 30.0, 4.0), (0.0, 0.0, 0.0)),
+        ("back-l", 220.0, D - 15.1, (26.0, 30.0, 30.0), (0.0, 0.0, 180.0), (60.0, 30.0, 4.0), (0.0, 0.0, 0.0)),
+        ("back-r", W - 220.0, D - 15.1, (26.0, 30.0, 30.0), (0.0, 0.0, 180.0), (60.0, 30.0, 4.0), (0.0, 0.0, 0.0)),
+        ("left-f", 15.1, 220.0, (30.0, 26.0, 30.0), (0.0, 0.0, -90.0), (30.0, 60.0, 4.0), (0.0, 0.0, 90.0)),
+        ("left-r", 15.1, D - 220.0, (30.0, 26.0, 30.0), (0.0, 0.0, -90.0), (30.0, 60.0, 4.0), (0.0, 0.0, 90.0)),
+        ("right-f", W - 15.1, 220.0, (30.0, 26.0, 30.0), (0.0, 0.0, 90.0), (30.0, 60.0, 4.0), (0.0, 0.0, 90.0)),
+        ("right-r", W - 15.1, D - 220.0, (30.0, 26.0, 30.0), (0.0, 0.0, 90.0), (30.0, 60.0, 4.0), (0.0, 0.0, 90.0)),
+    ]:
+        visual_parts.append(
+            VisualPart(
+                id=f"hw-table-anchor-{aname}",
+                name=f"MDF tabletop hold-down L-bracket ({aname}) — Wolweiss CBR3030 + M6×45 through-bolt",
+                category="hardware",
+                assembly="joinery",
+                center_mm=(ax, ay, anchor_z),
+                size_mm=a_sz,
+                rotation_deg=a_rot,
+                color="#94a3b8",
+                catalog_id="TABLE-ANCHOR-MDF20-KIT",
+                step_mesh_id="CBR3030",
+                step_source_file="v3/backend/enclosure/assets/CBR3030.step",
+                mass_kg=0.065,
+                provenance="verified-spec",
+                explode_dir=(0.0, 0.0, -45.0),
+            )
+        )
+        visual_parts.append(
+            VisualPart(
+                id=f"hw-table-spreader-{aname}",
+                name=f"20 mm MDF underside load-spreader plate ({aname}, 60×30×4 mm, M6 through-bolt)",
+                category="hardware",
+                assembly="joinery",
+                center_mm=(ax, ay, spreader_z),
+                size_mm=sp_sz,
+                rotation_deg=sp_rot,
+                color="#64748b",
+                catalog_id="TABLE-ANCHOR-MDF20-KIT",
+                step_mesh_id="MDF_SPREADER_PLATE",
+                step_source_file="v4/assets/custom/cnc/mdf_spreader_plate_60x30x4.step",
+                mass_kg=0.055,
+                provenance="verified-spec",
+                explode_dir=(0.0, 0.0, -110.0),
+            )
+        )
+
     # ------------------------------------------------------------------
     # 3. Fixed Wall Panels & Roof Panels (+ Clamps/Bolts visual)
     # ------------------------------------------------------------------
@@ -976,8 +1053,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             size_mm=(4.0, inlet_w + 30.0, inlet_h + 30.0),
             color="#0f172a",
             catalog_id="AIR-INTAKE-LABYRINTH-KIT",
+            step_mesh_id="INTAKE_TPU_GASKET",
+            step_source_file="v4/assets/custom/printed/intake_tpu_gasket_270x110x4.step",
             mass_kg=0.06,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(280.0, 0.0, 0.0),
         )
     )
@@ -990,10 +1069,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             center_mm=(x_r + half + side_wall_gap + wt + 39.0, rr_yc, inlet_z),
             size_mm=(68.0, inlet_w + 30.0, 260.0),
             color="#34d399",
-            opacity=0.82,
+            opacity=0.88,
             catalog_id="AIR-INTAKE-LABYRINTH-KIT",
+            step_mesh_id="INTAKE_MAZE_BOX",
+            step_source_file="v4/assets/custom/cnc/intake_acoustic_maze_270x260x68.step",
             mass_kg=1.15,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(330.0, 0.0, 0.0),
         )
     )
@@ -1006,10 +1087,12 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             center_mm=(W - 14.0, rr_yc, inlet_z),
             size_mm=(22.0, inlet_w + 24.0, inlet_h + 24.0),
             color="#10b981",
-            opacity=0.88,
+            opacity=0.92,
             catalog_id="AIR-INTAKE-LABYRINTH-KIT",
+            step_mesh_id="INTAKE_G4_CASSETTE",
+            step_source_file="v4/assets/custom/printed/intake_g4_filter_cassette.step",
             mass_kg=0.18,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(-140.0, 0.0, 0.0),
         )
     )
@@ -1064,8 +1147,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             size_mm=(64.0, 14.0, 64.0),
             color="#0f172a",
             catalog_id="REAR-ELECTRICAL-KIT",
+            step_mesh_id="CABLE_GROMMET_TPU",
+            step_source_file="v4/assets/custom/printed/cable_grommet_split_50mm.step",
             mass_kg=0.05,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(0.0, 280.0, 0.0),
         )
     )
@@ -1112,8 +1197,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             size_mm=(128.0, 48.0, 154.0),
             color="#ef4444",
             catalog_id="REAR-ELECTRICAL-KIT",
+            step_mesh_id="ESTOP_CRADLE",
+            step_source_file="v4/assets/custom/printed/estop_pendant_cradle.step",
             mass_kg=0.28,
-            provenance="assumed",
+            provenance="verified-spec",
             explode_dir=(0.0, 320.0, 0.0),
         )
     )
@@ -2086,15 +2173,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     visual_parts.append(
                         VisualPart(
                             id=f"{side}-turnbutton-base-{lidx}-{sign_s}",
-                            name="Turn-button T-slot mounting boss (bolted to aluminum post)",
-                            category="hardware",
+                            name="3D-printed PETG turn-button T-slot standoff boss (bolted to aluminum post)",
+                            category="printed",
                             assembly=side,
                             center_mm=base_c,
                             size_mm=base_sz,
+                            rotation_deg=(0.0, 0.0, 0.0) if is_left else (0.0, 0.0, -90.0),
                             color="#334155",
                             catalog_id="TOGGLE-CLAMP-KIT",
+                            step_mesh_id="TURNBUTTON_BOSS",
+                            step_source_file="v4/assets/custom/printed/turnbutton_standoff_boss.step",
                             mass_kg=0.035,
-                            provenance="datasheet-estimate",
+                            provenance="verified-spec",
                             explode_dir=(exp_dir[0] * 0.5, exp_dir[1] * 0.5, 0.0),
                         )
                     )
@@ -2419,7 +2509,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         visual_parts.append(
             VisualPart(
                 id="hose-boom-adapter-plate",
-                name="160×160×5 mm aluminium swivel adapter plate (bolted across both parallel T-slots of 60×60 roof beam)",
+                name="CNC 160×160×5 mm 6061-T6 aluminium swivel adapter plate (twin-slot 60×60 roof beam)",
                 category="hose",
                 assembly="hose",
                 center_mm=(boom_pivot[0], boom_pivot[1], roof_underside - 2.7),
@@ -2427,8 +2517,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 color="#cbd5e1",
                 motion_group="hose",
                 catalog_id="HOSE-BOOM-KIT",
+                step_mesh_id="BOOM_ADAPTER_PLATE",
+                step_source_file="v4/assets/custom/cnc/boom_adapter_plate_160x160x5.step",
                 mass_kg=0.35,
-                provenance="datasheet-estimate",
+                provenance="verified-spec",
                 explode_dir=(0.0, 0.0, 150.0),
             )
         )
@@ -2482,8 +2574,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             color="#0f172a",
             motion_group="hose",
             catalog_id="HOSE-COLLAR-BASIC",
+            step_mesh_id="EXHAUST_TPU_GASKET",
+            step_source_file="v4/assets/custom/printed/exhaust_roof_tpu_gasket_84x4.step",
             mass_kg=0.03,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(0.0, 0.0, 300.0),
         )
     )
@@ -2491,16 +2585,18 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         VisualPart(
             id="hose-roof-bulkhead",
             name="3D-printed PETG 40 mm roof exhaust bulkhead flange (osVAC M32/F32, clear of roof beams)",
-            category="hose",
+            category="printed",
             assembly="hose",
-            center_mm=(roof_entry[0], roof_entry[1], roof_z + wt / 2.0 + 29.0),
-            size_mm=(bulkhead_od, bulkhead_od, 46.0),
+            center_mm=(roof_entry[0], roof_entry[1], roof_z + wt / 2.0 + 28.0),
+            size_mm=(bulkhead_od + 20.0, bulkhead_od + 20.0, 46.0),
             shape="cylinder",
             color="#38bdf8",
             motion_group="hose",
             catalog_id="HOSE-COLLAR-BASIC",
+            step_mesh_id="EXHAUST_BULKHEAD",
+            step_source_file="v4/assets/custom/printed/exhaust_roof_bulkhead_40mm.step",
             mass_kg=0.14,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(0.0, 0.0, 320.0),
         )
     )
@@ -2508,15 +2604,17 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         VisualPart(
             id="hose-roof-90-elbow",
             name="3D-printed PETG 90° swept exterior exhaust elbow -> Nilfisk AERO 21-21 PC hose",
-            category="hose",
+            category="printed",
             assembly="hose",
-            center_mm=(roof_entry[0] - 46.0, roof_entry[1], roof_z + wt / 2.0 + 76.0),
-            size_mm=(136.0, dims.hose_od_mm + 8.0, dims.hose_od_mm + 8.0),
+            center_mm=(roof_entry[0] - 31.5, roof_entry[1], roof_z + wt / 2.0 + 91.0),
+            size_mm=(117.0, 54.0, 78.0),
             color="#0284c7",
             motion_group="hose",
             catalog_id="HOSE-COLLAR-BASIC",
+            step_mesh_id="EXHAUST_ELBOW_90",
+            step_source_file="v4/assets/custom/printed/exhaust_90deg_elbow_nilfisk.step",
             mass_kg=0.11,
-            provenance="datasheet-estimate",
+            provenance="verified-spec",
             explode_dir=(0.0, 0.0, 350.0),
         )
     )

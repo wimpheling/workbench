@@ -315,23 +315,35 @@ export default function Viewport3D(props: Viewport3DProps) {
         roughness:
           stepEntry?.kind === "extrusion"
             ? 0.30
-            : stepEntry
-              ? 0.34
-              : vp.category === "extrusion"
-                ? 0.36
-                : vp.category === "glazing"
-                  ? 0.14
-                  : 0.68,
+            : stepEntry?.kind === "printed"
+              ? 0.56
+              : stepEntry?.kind === "cnc"
+                ? vp.category === "airflow"
+                  ? 0.72
+                  : 0.32
+                : stepEntry
+                  ? 0.34
+                  : vp.category === "extrusion"
+                    ? 0.36
+                    : vp.category === "glazing"
+                      ? 0.14
+                      : 0.68,
         metalness:
           stepEntry?.kind === "extrusion"
             ? 0.68
-            : stepEntry
-              ? 0.62
-              : vp.category === "extrusion"
-                ? 0.56
-                : vp.category === "hardware"
-                  ? 0.45
-                  : 0.08,
+            : stepEntry?.kind === "printed"
+              ? 0.06
+              : stepEntry?.kind === "cnc"
+                ? vp.category === "airflow"
+                  ? 0.05
+                  : 0.65
+                : stepEntry
+                  ? 0.62
+                  : vp.category === "extrusion"
+                    ? 0.56
+                    : vp.category === "hardware"
+                      ? 0.45
+                      : 0.08,
         transparent: vp.opacity < 0.99,
         opacity: vp.opacity,
         depthWrite: vp.opacity >= 0.85,

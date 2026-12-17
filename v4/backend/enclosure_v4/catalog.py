@@ -682,4 +682,22 @@ MISC_HARDWARE: dict[str, MiscHardwareSpec] = {
         unit_price_eur=RangeValue(min=4.0, nominal=6.5, max=10.0, unit="EUR", provenance="datasheet-estimate"),
         provenance="datasheet-estimate",
     ),
+    "TABLE-ANCHOR-MDF20-KIT": MiscHardwareSpec(
+        catalog_id="TABLE-ANCHOR-MDF20-KIT",
+        name="20 mm MDF tabletop anchoring kit: 8× Wolweiss CBR3030 interior hold-downs + 8× M6×45 through-bolts + 8× 60×30×4 mm underside spreader plates (or Ø30 DIN 9021 washers) + nyloc nuts + 7 m 30×4 mm EPDM base seal",
+        supplier="Reiman Portugal + Leroy Merlin PT (DIN 933/985/9021)",
+        product_code="8x-CBR3030 + 8x-M6x45-THRU + EPDM-30x4",
+        category="fasteners",
+        mass_kg=1.35,
+        unit_price_eur=RangeValue(
+            min=28.0,
+            nominal=39.0,
+            max=54.0,
+            unit="EUR",
+            provenance="datasheet-estimate",
+            note="8× CBR3030 (€18–€24) + M6×45 bolts/nylocs/spreader plates (€8–€12) + 7 m 30×4 mm closed-cell EPDM strip (€10–€18); clamps 20 mm MDF strictly in compression (never bare wood screws)",
+        ),
+        provenance="datasheet-estimate",
+        notes="Bolts 20 mm MDF strictly in compression with wide underside spreader plates (55 mm inward from frame outer edge to prevent MDF edge blowout). Fallback if table apron blocks underside: M6×15 flanged Rampa SKD330 inserts bonded with epoxy.",
+    ),
 }

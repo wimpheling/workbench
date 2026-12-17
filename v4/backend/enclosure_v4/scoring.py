@@ -43,14 +43,17 @@ def _generate_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
     steps: list[AssemblyStep] = [
         AssemblyStep(
             step_number=1,
-            title="Verify flat tabletop & dry-fit base perimeter frame",
-            estimated_minutes=35,
+            title="Prep 20 mm MDF tabletop, EPDM base seal, square & anchor base frame",
+            estimated_minutes=45,
             people_required=1,
-            tools=["5 mm hex key", "Tape measure", "Carpenter square"],
+            tools=["5 mm hex key", "10 mm wrench", "6.5 mm drill bit", "Tape measure", "Carpenter square"],
             details=(
-                f"Lay out the {v.frame_profile} bottom rails on the continuous supporting table, "
-                f"confirm diagonals match within ±1.5 mm, and install {v.joinery} hardware with "
-                "EPDM base gasket beneath."
+                f"Lay the continuous 30×4 mm closed-cell EPDM perimeter strip on the 20 mm MDF tabletop, "
+                f"assemble the {v.frame_profile} bottom rails with {v.joinery} hardware, and confirm diagonals "
+                "match within ±1.5 mm. Bolt all 8 interior Wolweiss CBR3030 hold-down brackets (220 mm from each "
+                "corner, 55 mm inward from MDF edge) down through the 20 mm MDF with M6×45 hex bolts + 60×30×4 mm "
+                "underside load-spreader plates (or Ø30 mm DIN 9021 fender washers) + nyloc nuts so the MDF is "
+                "clamped strictly in compression (never use bare wood screws in MDF!)."
             ),
         ),
         AssemblyStep(
@@ -366,6 +369,7 @@ def build_bom(design: DesignGraph) -> BomReport:
     )
     add_misc("FSP08-GLAZING-M", glz_m, "m")
     add_misc("FASTENER-PACK-FRAME", 4, "packs", "Structural M6 screws/washers/slot-nuts for 4 fixed wall bays.")
+    add_misc("TABLE-ANCHOR-MDF20-KIT", 1, "kit", "8× CBR3030 interior hold-downs + M6×45 through-bolts + 60×30×4 mm MDF underside spreader plates + 7 m 30×4 mm EPDM base seal.")
 
     if variant.hose_system == "overhead-boom":
         add_misc("HOSE-BOOM-KIT", 1, "kit")
