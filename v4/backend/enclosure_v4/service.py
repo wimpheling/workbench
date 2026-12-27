@@ -23,7 +23,7 @@ from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, Varian
 from .scoring import compare_variants, compute_ablation_impacts, evaluate_variant
 from .variants import get_preset_by_id, get_preset_variants
 
-app = FastAPI(title="Workbench Enclosure V4", version="4.3.0")
+app = FastAPI(title="Workbench Enclosure V4", version="4.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,7 +51,7 @@ class CompareRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "4.3.0"}
+    return {"status": "ok", "version": "4.4.0"}
 
 
 @app.get("/api/variants")
@@ -65,16 +65,19 @@ def list_variants() -> dict[str, object]:
                 {"value": "3060-headers", "label": "30×30 frame + upright 30×60 front header"},
                 {"value": "3060-full", "label": "30×60 primary posts & headers"},
                 {"value": "4040", "label": "40×40 heavy frame"},
+                {"value": "pine-4545", "label": "45×45 pine + 6 mm plywood (complete design)"},
             ],
             "joinery": [
                 {"value": "cbr-brackets", "label": "Die-cast corner brackets only (CBR3030)"},
                 {"value": "cbr-plus-gussets", "label": "5-hole steel L-gusset plates (CJP3030L)"},
                 {"value": "heavy-gussets-and-shear", "label": "Double steel gussets / heavy 4040"},
+                {"value": "screwed-angles", "label": "Glue, long screws and steel angles (plywood design)"},
             ],
             "front_doors": [
                 {"value": "glass-4mm-inset", "label": "4 mm tempered glass (inset, heavy)"},
                 {"value": "polycarb-5mm-inset", "label": "5 mm polycarbonate (inset, light & shatter-safe)"},
                 {"value": "polycarb-6mm-mullion", "label": "6 mm polycarbonate + removable centre mullion"},
+                {"value": "polycarb-4mm-overlay", "label": "4 mm polycarbonate on pine, closing over the frame (plywood design)"},
             ],
             "side_access": [
                 {"value": "left-hinged-rear-hatch", "label": "Hinged left door + lift-off plywood rear hatch"},
@@ -83,6 +86,7 @@ def list_variants() -> dict[str, object]:
                 {"value": "lift-off-vhb", "label": "Lift-off · 3M VHB J-edge pulls (lightest, zero Lexan holes)"},
                 {"value": "swing-doors", "label": "Simple outward hinged swing doors (zero Lexan holes)"},
                 {"value": "bifold-printed-track", "label": "Printed PETG overhead track bifolds (v3)"},
+                {"value": "left-pair-rear-panels", "label": "Two narrow left doors + two rear lift-off panels (plywood design)"},
             ],
             "roof_style": [
                 {"value": "one-piece-single-beam", "label": "1 solid roof deck · 1 stout upright 30×60 centre beam (stiffest)"},
@@ -105,6 +109,7 @@ def list_variants() -> dict[str, object]:
             "hinge_class": [
                 {"value": "cfg-3030-pa6", "label": "CFG.30/30 PA6 technopolymer hinges"},
                 {"value": "metal-heavy-duty", "label": "Die-cast zinc/steel-pin heavy hinges"},
+                {"value": "steel-butt", "label": "Ordinary steel butt hinges (plywood design)"},
             ],
         },
     }

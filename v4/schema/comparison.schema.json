@@ -544,7 +544,7 @@
       "description": "Compiled, deterministic engineering representation of a VariantSpec.",
       "properties": {
         "schema_version": {
-          "default": "4.3.0",
+          "default": "4.4.0",
           "title": "Schema Version",
           "type": "string"
         },
@@ -2665,6 +2665,29 @@
           "title": "Cutouts Mm",
           "type": "array"
         },
+        "free_span_mm": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Largest bay between supports, when ribs divide the sheet; None = the whole sheet.",
+          "title": "Free Span Mm"
+        },
         "color": {
           "default": "#c9a66b",
           "title": "Color",
@@ -3140,7 +3163,8 @@
             "3030",
             "3060-headers",
             "3060-full",
-            "4040"
+            "4040",
+            "pine-4545"
           ],
           "title": "Frame Profile",
           "type": "string"
@@ -3150,7 +3174,8 @@
           "enum": [
             "cbr-brackets",
             "cbr-plus-gussets",
-            "heavy-gussets-and-shear"
+            "heavy-gussets-and-shear",
+            "screwed-angles"
           ],
           "title": "Joinery",
           "type": "string"
@@ -3160,7 +3185,8 @@
           "enum": [
             "glass-4mm-inset",
             "polycarb-5mm-inset",
-            "polycarb-6mm-mullion"
+            "polycarb-6mm-mullion",
+            "polycarb-4mm-overlay"
           ],
           "title": "Front Doors",
           "type": "string"
@@ -3173,7 +3199,8 @@
             "lift-off-framed",
             "lift-off-vhb",
             "sliding-exterior",
-            "left-hinged-rear-hatch"
+            "left-hinged-rear-hatch",
+            "left-pair-rear-panels"
           ],
           "title": "Side Access",
           "type": "string"
@@ -3215,7 +3242,8 @@
           "default": "metal-heavy-duty",
           "enum": [
             "cfg-3030-pa6",
-            "metal-heavy-duty"
+            "metal-heavy-duty",
+            "steel-butt"
           ],
           "title": "Hinge Class",
           "type": "string"
@@ -3270,6 +3298,7 @@
         "category": {
           "enum": [
             "extrusion",
+            "timber",
             "panel",
             "glazing",
             "hardware",

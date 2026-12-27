@@ -13,7 +13,9 @@ from typing import Any
 
 import ezdxf as _ezdxf
 
+from .catalog import sheet_fastener
 from .order_detail import mount_holes, panel_axes, panel_holes
+from .plywood import cut_length_mm, is_plywood
 from .schema import ComparisonSummary, DesignGraph, VariantEvaluation, VariantSpec
 
 ezdxf: Any = _ezdxf
@@ -88,17 +90,17 @@ def export_cutlist_csv(ev: VariantEvaluation) -> str:
     w = csv.writer(buf)
     w.writerow(["kind", "id", "name", "catalog_id", "assembly", "dim_a_mm", "dim_b_mm", "thickness_mm"])
     for vp in ev.design.visual_parts:
-        if vp.category != "extrusion" or not vp.catalog_id:
+        if vp.category not in ("extrusion", "timber") or not vp.catalog_id:
             continue
         dims = sorted(vp.size_mm)
         w.writerow(
             [
-                "extrusion",
+                vp.category,
                 vp.id,
                 vp.name,
                 vp.catalog_id,
                 vp.assembly,
-                round(dims[2], 1),
+                cut_length_mm(vp),
                 round(dims[1], 1),
                 round(dims[0], 1),
             ]
@@ -188,8 +190,9 @@ def export_panels_dxf(ev: VariantEvaluation) -> bytes:
                 ]
                 msp.add_lwpolyline(rpts, dxfattribs={"layer": "CUTOUTS"})
         holes = panel_holes(pnl, ev.design.fixings)
-        for hu, hv, _ in holes:
-            msp.add_circle((cursor_x + hu, cursor_y + hv), 3.25, dxfattribs={"layer": "FIXING_HOLES"})
+        for hu, hv, screw_id in holes:
+            hole = 8.0 if pnl.id.endswith("-glazing") else sheet_fastener(screw_id).hole_mm
+            msp.add_circle((cursor_x + hu, cursor_y + hv), hole / 2, dxfattribs={"layer": "FIXING_HOLES"})
         for hu, hv, dia in mount_holes(pnl, ev.design.mounts):
             msp.add_circle((cursor_x + hu, cursor_y + hv), dia / 2, dxfattribs={"layer": "FIXING_HOLES"})
         up = ""
@@ -423,7 +426,8 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
     if order and order.detail_level == "order":
         lines.extend(["", "## 5. Files in this pack", "",
                       "- `bom.csv`, `cutlist.csv`: quantities and cut sizes counted from the model.",
-                      "- `panels.dxf`: 1:1 sheet outlines, cutouts and every screw hole (6.5 mm for M6, 5.5 mm for the rear mounts). Labels say which side you are looking at.",
+                      "- `panels.dxf`: 1:1 sheet outlines, cutouts and every screw hole ("
+                      + ("4.5 mm in plywood, 8 mm in the clear sheets" if is_plywood(v) else "6.5 mm for M6") + ", 5.5 mm for the rear mounts). Labels say which side you are looking at.",
                       "- `fixings.csv`: position, screw and target part of every fixing, bracket and accessory mount.",
                       "- `assembly.step`: envelope blocks for layout only, not supplier geometry.",
                       "- `custom-parts/`: parts to machine or print.", ""])

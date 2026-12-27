@@ -151,7 +151,8 @@
         "3030",
         "3060-headers",
         "3060-full",
-        "4040"
+        "4040",
+        "pine-4545"
       ],
       "title": "Frame Profile",
       "type": "string"
@@ -161,7 +162,8 @@
       "enum": [
         "cbr-brackets",
         "cbr-plus-gussets",
-        "heavy-gussets-and-shear"
+        "heavy-gussets-and-shear",
+        "screwed-angles"
       ],
       "title": "Joinery",
       "type": "string"
@@ -171,7 +173,8 @@
       "enum": [
         "glass-4mm-inset",
         "polycarb-5mm-inset",
-        "polycarb-6mm-mullion"
+        "polycarb-6mm-mullion",
+        "polycarb-4mm-overlay"
       ],
       "title": "Front Doors",
       "type": "string"
@@ -184,7 +187,8 @@
         "lift-off-framed",
         "lift-off-vhb",
         "sliding-exterior",
-        "left-hinged-rear-hatch"
+        "left-hinged-rear-hatch",
+        "left-pair-rear-panels"
       ],
       "title": "Side Access",
       "type": "string"
@@ -226,7 +230,8 @@
       "default": "metal-heavy-duty",
       "enum": [
         "cfg-3030-pa6",
-        "metal-heavy-duty"
+        "metal-heavy-duty",
+        "steel-butt"
       ],
       "title": "Hinge Class",
       "type": "string"

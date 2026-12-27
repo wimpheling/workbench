@@ -80,7 +80,9 @@ export default function App() {
       setEvaluations(cmp.evaluations);
       setRecommendedId(cmp.recommended_variant_id);
       setParetoIds(cmp.pareto_frontier_ids);
-      setSelectedId(cmp.recommended_variant_id || cmp.evaluations[0]?.design.variant.id || "");
+      // Open on the aluminium design; the plywood one is an alternative to pick, whichever scores higher.
+      const main = cmp.evaluations.find((e) => e.design.variant.id === "hybrid-3060-hinged");
+      setSelectedId(main?.design.variant.id || cmp.recommended_variant_id || cmp.evaluations[0]?.design.variant.id || "");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

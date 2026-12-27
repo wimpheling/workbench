@@ -7,6 +7,8 @@ from collections import defaultdict
 
 from .airflow import seam_length_m
 from .catalog import HINGES, JOINTS, MISC_HARDWARE, PANELS, PROFILES
+from .plywood import is_plywood
+from .plywood_gate import plywood_bom_lines, plywood_steps
 from .schema import AssemblyStep, BomLineItem, DesignGraph, RangeValue
 
 
@@ -16,6 +18,8 @@ def _times(r: RangeValue, f: float, add: float = 0.0) -> RangeValue:
 
 
 def order_bom_lines(design: DesignGraph) -> list[BomLineItem]:
+    if is_plywood(design.variant):
+        return plywood_bom_lines(design)
     lines: list[BomLineItem] = []
     cuts: dict[str, list[float]] = defaultdict(list)
     for p in design.visual_parts:
@@ -94,6 +98,8 @@ def order_bom_lines(design: DesignGraph) -> list[BomLineItem]:
 
 
 def order_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
+    if is_plywood(design.variant):
+        return plywood_steps(design)
     n = {f.id: len(f.points_mm) for f in design.fixings}
     walls = sum(c for k, c in n.items() if k.startswith("fix-wall-"))
     trims = sum(c for k, c in n.items() if k.startswith("fix-trim-"))

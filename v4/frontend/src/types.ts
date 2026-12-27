@@ -33,16 +33,17 @@ export interface VariantSpec {
   name: string;
   description: string;
   dimensions: EnclosureDimensions;
-  frame_profile: "3030" | "3060-headers" | "3060-full" | "4040";
-  joinery: "cbr-brackets" | "cbr-plus-gussets" | "heavy-gussets-and-shear";
-  front_doors: "glass-4mm-inset" | "polycarb-5mm-inset" | "polycarb-6mm-mullion";
+  frame_profile: "3030" | "3060-headers" | "3060-full" | "4040" | "pine-4545";
+  joinery: "cbr-brackets" | "cbr-plus-gussets" | "heavy-gussets-and-shear" | "screwed-angles";
+  front_doors: "glass-4mm-inset" | "polycarb-5mm-inset" | "polycarb-6mm-mullion" | "polycarb-4mm-overlay";
   side_access:
     | "bifold-printed-track"
     | "swing-doors"
     | "lift-off-framed"
     | "lift-off-vhb"
     | "sliding-exterior"
-    | "left-hinged-rear-hatch";
+    | "left-hinged-rear-hatch"
+    | "left-pair-rear-panels";
   roof_style:
     | "one-piece-single-beam"
     | "two-panel-hinged"
@@ -52,7 +53,7 @@ export interface VariantSpec {
     | "six-panel-bolted";
   wall_material: "wood-6mm" | "plywood-9mm" | "plywood-12mm";
   hose_system: "straight-placeholder" | "overhead-boom" | "xy-trolley";
-  hinge_class: "cfg-3030-pa6" | "metal-heavy-duty";
+  hinge_class: "cfg-3030-pa6" | "metal-heavy-duty" | "steel-butt";
   include_shear_walls: boolean;
   include_base_gasket: boolean;
   detail_level?: "concept" | "order";

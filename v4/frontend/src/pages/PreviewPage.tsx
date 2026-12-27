@@ -455,7 +455,7 @@ export default function PreviewPage(props: PreviewPageProps) {
               return (
                 <div class="slider-row">
                   <span>
-                    {d.side}{" "}
+                    {d.id}{" "}
                     <span style={{ color: "var(--muted)", "font-size": "10px" }}>
                       ({d.mechanism})
                     </span>

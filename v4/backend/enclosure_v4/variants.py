@@ -47,6 +47,26 @@ PRESET_VARIANTS: list[VariantSpec] = [
         detail_level="order",
     ),
     VariantSpec(
+        id="plywood-pine",
+        name="Pine + Plywood · Overlay Doors · Rear Lift-Off Panels (1080mm)",
+        description=(
+            "Cheaper, lighter alternative to the aluminium design. 45 mm pine battens with 6 mm plywood glued and "
+            "screwed on, and 95 mm battens for the front header and roof beam. Two clear front doors, two narrow clear "
+            "doors on the left and two light plywood panels at the back. The E-stop and controller stay outside the back wall."
+        ),
+        dimensions=EnclosureDimensions(height_mm=1080.0, left_wall_clearance_mm=800.0, rear_wall_clearance_mm=350.0),
+        frame_profile="pine-4545",
+        joinery="screwed-angles",
+        front_doors="polycarb-4mm-overlay",
+        side_access="left-pair-rear-panels",
+        roof_style="two-panel-bolted",
+        wall_material="wood-6mm",
+        hose_system="overhead-boom",
+        hinge_class="steel-butt",
+        include_shear_walls=True,
+        detail_level="order",
+    ),
+    VariantSpec(
         id="hybrid-3060-sliding",
         name="3060 Frame · Exterior Sliding Doors · 1-Beam Roof (1080mm)",
         description=(
