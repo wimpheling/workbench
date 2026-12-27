@@ -116,7 +116,13 @@ export default function EvalsPage(props: EvalsPageProps) {
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9-_]+/g, "-") || `custom-${Date.now().toString().slice(-4)}`;
-    await props.onAddCustomVariant({ ...spec, id: cleanId });
+    // Edited designs are comparison concepts: the detailed hardware exists for one design only.
+    await props.onAddCustomVariant({
+      ...spec,
+      id: cleanId,
+      detail_level: "concept",
+      measurements: {},
+    });
     setDraft((prev) => ({
       ...prev,
       id: `custom-${Date.now().toString().slice(-4)}`,

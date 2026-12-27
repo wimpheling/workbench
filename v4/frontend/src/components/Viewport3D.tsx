@@ -373,7 +373,7 @@ export default function Viewport3D(props: Viewport3DProps) {
         } else {
           // Preserve authentic vendor STEP proportions
           if (lookupId?.startsWith("GN237")) {
-            mesh.scale.setScalar(1.65);
+            mesh.scale.setScalar(2.0); // the 60x60 size is exactly twice the 30x30 STEP
           } else if (lookupId === "CBR3030" && Math.max(...vp.size_mm) >= 38) {
             mesh.scale.setScalar(1.22);
           } else if (lookupId === "GN115") {
@@ -613,7 +613,8 @@ export default function Viewport3D(props: Viewport3DProps) {
         piv.primary.rotation.y = 0;
       } else if (d.mechanism === "sliding-exterior") {
         const frac = Math.min(1, deg / 100);
-        const travel = (d.leaf_width_mm / 1000) * 0.96 * frac;
+        const track = props.evaluation.design.sliding_tracks?.find((t) => t.door_id === d.id);
+        const travel = ((track?.travel_mm ?? d.leaf_width_mm * 0.96) / 1000) * frac;
         if (d.side === "left-rear") {
           // Slide forward (-Y engineering = +Z Three.js) cleanly over wall-left-front
           piv.primary.position.set(pBase.x, pBase.y, pBase.z + travel);
@@ -745,14 +746,13 @@ export default function Viewport3D(props: Viewport3DProps) {
     const bootSocketMm: [number, number, number] = [gx, gy, obsZ + 30];
 
     if (hoseSpec.system === "overhead-boom" && frame.hose_points_mm.length >= 3) {
-      // Beam-mounted constant-length 2-link articulated folding boom arm
+      // Beam-mounted single swinging hose arm
       // Swivel hub bolts directly under the roof beam steel turntable plate (boom_pivot_xy_mm);
       // roof hose bulkhead sits cleanly beside the beam in the open roof bay (roof_entry_xy_mm).
       const ex = hoseSpec.roof_entry_xy_mm[0];
       const ey = hoseSpec.roof_entry_xy_mm[1];
       const px = hoseSpec.boom_pivot_xy_mm?.[0] ?? ex;
       const py = hoseSpec.boom_pivot_xy_mm?.[1] ?? ey;
-      const L = hoseSpec.boom_link_length_mm ?? 460.0;
       const roofZ = hoseSpec.roof_underside_z_mm;
       const tipRaw = frame.hose_points_mm[1];
       const tx = tipRaw[0];
@@ -760,70 +760,35 @@ export default function Viewport3D(props: Viewport3DProps) {
       const hoseZ = tipRaw[2];
       const armZ = hoseZ + 28; // rigid boom arm rides cleanly 28 mm above the clipped hose
 
-      const dx = tx - px;
-      const dy = ty - py;
-      const d = Math.max(1.0, Math.hypot(dx, dy));
-      const dClamp = Math.min(d, 2 * L - 4.0);
-      const a = dClamp / 2.0;
-      const h = Math.sqrt(Math.max(0.0, L * L - a * a));
-      const ux = dx / d;
-      const uy = dy / d;
-      const elx = (px + tx) / 2.0 - uy * h;
-      const ely = (py + ty) / 2.0 + ux * h;
-
       const hubPos = toThree([px, py, armZ]);
-      const elbowArmPos = toThree([elx, ely, armZ]);
       const tipArmPos = toThree([tx, ty, armZ]);
-      const elbowHosePos = toThree([elx, ely, hoseZ]);
       const tipHosePos = toThree([tx, ty, hoseZ]);
 
-      // 1. Kingpin swivel shaft connecting steel turntable plate under 60x60 roof beam -> upper boom arm
+      // 1. Kingpin swivel shaft connecting steel turntable plate under 60x60 roof beam -> hose arm
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.042, 16), jointMat);
       hub.position.copy(toThree([px, py, (roofZ - 17 + armZ) / 2]));
       hoseGroup.add(hub);
 
-      // 2. Rigid constant-length Upper Arm (L) & Forearm (L) — stacked 20x20 alum square tubes
-      for (const [pA, pB] of [
-        [hubPos, elbowArmPos],
-        [elbowArmPos, tipArmPos],
-      ] as [THREE.Vector3, THREE.Vector3][]) {
-        if (pA.distanceTo(pB) > 0.01) {
-          const bar = new THREE.Mesh(
-            new THREE.TubeGeometry(new THREE.LineCurve3(pA, pB), 2, 0.014, 8, false),
+      // 2. One rigid 20x20 tube. Its tip position comes straight from the simulation.
+      if (hubPos.distanceTo(tipArmPos) > 0.01) {
+        hoseGroup.add(
+          new THREE.Mesh(
+            new THREE.TubeGeometry(new THREE.LineCurve3(hubPos, tipArmPos), 2, 0.014, 8, false),
             armMat
-          );
-          hoseGroup.add(bar);
-        }
+          )
+        );
       }
-
-      // 3. Real ISO 608 / SKF 608-2RS STEP elbow bearing + elbow hose ring + yellow tip saddle clamp
-      const iso608 = stepMeshCache.get("ISO608");
-      const elbowJoint = iso608
-        ? new THREE.Mesh(iso608.geometry, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.85 }))
-        : new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.048, 14), jointMat);
-      if (iso608) {
-        elbowJoint.userData.sharedGeom = true;
-        elbowJoint.scale.setScalar(1.5);
-      }
-      elbowJoint.position.copy(elbowArmPos);
-      hoseGroup.add(elbowJoint);
-
-      const elbowRing = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.006, 8, 16), jointMat);
-      elbowRing.position.copy(elbowHosePos);
-      hoseGroup.add(elbowRing);
 
       const tipSaddle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.046, 16), jointMat);
       tipSaddle.position.copy(tipHosePos);
       hoseGroup.add(tipSaddle);
 
-      // 4. Overhead hose run: roof bulkhead (open bay beside beam) -> swivel guide -> clipped along 2-link arm -> tip saddle
+      // 4. Overhead hose run: roof bulkhead (open bay beside beam) -> swivel guide -> clipped along the arm -> tip saddle
       const boomHosePts = [
         toThree([ex, ey, roofZ + 40]),
         toThree([ex, ey, hoseZ + 8]),
         toThree([px, py, hoseZ]),
-        toThree([(px + elx) / 2, (py + ely) / 2, hoseZ]),
-        elbowHosePos,
-        toThree([(elx + tx) / 2, (ely + ty) / 2, hoseZ]),
+        toThree([(px + tx) / 2, (py + ty) / 2, hoseZ]),
         tipHosePos,
       ];
       const boomCurve = new THREE.CatmullRomCurve3(boomHosePts, false, "centripetal", 0.25);
@@ -928,7 +893,7 @@ export default function Viewport3D(props: Viewport3DProps) {
       endTarget = new THREE.Vector3(cx - 0.08, cy, cz + 0.12);
       endPos = new THREE.Vector3(cx - 2.05, cy + 0.68, 2.2);
     } else if (presetId === "step-6") {
-      // High top-oblique showing 60x60 beam, swivel plate, 2-link boom, roof deck & 90° exhaust elbow
+      // High top-oblique showing 60x60 beam, swivel plate, hose arm, roof deck & 90° exhaust elbow
       endTarget = new THREE.Vector3(cx, cy + 0.34, cz);
       endPos = new THREE.Vector3(cx - 1.65, cy + 2.15, 1.55);
     } else if (presetId === "step-7") {

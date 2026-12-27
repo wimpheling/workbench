@@ -57,6 +57,16 @@ declarative typed design schema into:
     (Pareto chart, single-factor ablations, custom variation simulation) with
     **0 page/console errors**, and all 4 desktop screenshots visually audited.
 
+- Order-grade follow-up (v4.2): an audit found the sliding design could not be
+  built as drawn (panes with no slot engagement, floating tracks, an unfixed
+  roof, uncounted fasteners, controller in the machine's path). The chosen
+  design is now modelled in real hardware and gated. Sources, assumptions and
+  every design change are in `v4/docs/ORDER_EVIDENCE.md`. The earlier v4.1
+  results above predate these changes.
+- The hose simulation exposed a real fault in the two-arm boom, so all presets
+  now use one arm. `stiff-3030-gusset-swing` and `budget-plywood-hybrid` fail
+  the hose check because their roof layout puts the pivot off-centre.
+
 ## Implementation plan
 
 - [x] Set up dedicated `v4` branch, worktree, and task tracking
@@ -88,6 +98,14 @@ declarative typed design schema into:
   - [x] Run backend pytest suite + pyright + ruff + OpenCascade STEP re-import verification
   - [x] Run frontend unit tests, TypeScript check, production build, and live Playwright browser E2E + visual screenshot audit
   - [x] Commit, push branch, and update PR #24 targeting `main`
+
+- [x] Make the chosen sliding-door design order-grade
+  - [x] Model seated connectors, fixings, glazing, door stops, tracks and machine envelope
+  - [x] Add swept-door, seating, fixing, airflow, large-deflection and 3D sliding-door checks
+  - [x] Cross-check with PyNite and supplier STEP solids; fail on solver resets
+  - [x] Count the BOM from the model; export screw holes and a fixing schedule
+  - [x] Add the measurement and order gate to the API and app
+- [ ] Enter the 12 real measurements and test one bracket corner before ordering
 
 ## Open questions / blockers
 

@@ -23,7 +23,7 @@ from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, Varian
 from .scoring import compare_variants, compute_ablation_impacts, evaluate_variant
 from .variants import get_preset_by_id, get_preset_variants
 
-app = FastAPI(title="Workbench Enclosure V4", version="4.1.0")
+app = FastAPI(title="Workbench Enclosure V4", version="4.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,7 +51,7 @@ class CompareRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "4.1.0"}
+    return {"status": "ok", "version": "4.2.0"}
 
 
 @app.get("/api/variants")
@@ -85,6 +85,7 @@ def list_variants() -> dict[str, object]:
             ],
             "roof_style": [
                 {"value": "one-piece-single-beam", "label": "1 solid roof deck · 1 stout upright 30×60 centre beam (stiffest)"},
+                {"value": "two-panel-bolted", "label": "2 panels screwed to the frame slots (order-grade design)"},
                 {"value": "two-panel-hinged", "label": "2 panels · 1 stout upright 30×60 centre beam + 4 latches"},
                 {"value": "three-panel-clamped", "label": "3 panels · 2 crossbars + 12 quick-release clamps"},
                 {"value": "four-panel-clamped", "label": "4 panels · 16 quick-release clamps"},
@@ -97,7 +98,7 @@ def list_variants() -> dict[str, object]:
             ],
             "hose_system": [
                 {"value": "straight-placeholder", "label": "Straight roof hole (unmanaged, v3)"},
-                {"value": "overhead-boom", "label": "Articulated overhead hose boom"},
+                {"value": "overhead-boom", "label": "Single swinging overhead hose arm"},
                 {"value": "xy-trolley", "label": "Frame-supported XY sliding trolley (PR #23)"},
             ],
             "hinge_class": [

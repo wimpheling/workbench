@@ -31,20 +31,21 @@ PRESET_VARIANTS: list[VariantSpec] = [
         name="3060 Frame · Exterior Sliding Doors · 1-Beam Roof (1080mm)",
         description=(
             "Zero outward swing clearance & zero lifting: 30×60 primary posts, headers & "
-            "ONE stout upright 30×60 central roof beam, CJP3030L corner gussets + 9 mm birch "
+            "ONE stout 60×60 central roof beam, CBR3030 + CJP3030L corner joints + 9 mm birch "
             "shear walls, aluminium-framed 1D exterior sliding doors on left-rear and back-right "
-            "(zero Lexan holes), 5 mm polycarb front doors, 2-panel roof, pivoting hose boom."
+            "(zero Lexan holes), 5 mm polycarb front doors, 2-panel roof bolted to the T-slots, single swinging hose arm."
         ),
         dimensions=EnclosureDimensions(height_mm=1080.0),
         frame_profile="3060-full",
         joinery="cbr-plus-gussets",
         front_doors="polycarb-5mm-inset",
         side_access="sliding-exterior",
-        roof_style="two-panel-hinged",
+        roof_style="two-panel-bolted",
         wall_material="plywood-9mm",
         hose_system="overhead-boom",
         hinge_class="metal-heavy-duty",
         include_shear_walls=True,
+        detail_level="order",
     ),
     VariantSpec(
         id="hybrid-3060-liftoff-framed",

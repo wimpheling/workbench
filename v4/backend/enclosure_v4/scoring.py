@@ -5,10 +5,13 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
+from .airflow import run_airflow
 from .catalog import HINGES, JOINTS, MISC_HARDWARE, PANELS, PROFILES
 from .compiler import compile_variant
 from .fea import run_fea
 from .mujoco_sim import run_mujoco_suite
+from .order_bom import order_assembly_steps, order_bom_lines
+from .order_gate import order_invariants, order_readiness
 from .schema import (
     AblationImpact,
     AssemblyStep,
@@ -40,6 +43,8 @@ def _mul_range(r: RangeValue, factor: float, add_fixed: float = 0.0) -> RangeVal
 
 def _generate_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
     v = design.variant
+    if v.detail_level == "order":
+        return order_assembly_steps(design)
     steps: list[AssemblyStep] = [
         AssemblyStep(
             step_number=1,
@@ -160,6 +165,9 @@ def build_bom(design: DesignGraph) -> BomReport:
     """Aggregate complete Bill of Materials with [min, nominal, max] EUR pricing."""
     lines: list[BomLineItem] = []
     variant = design.variant
+
+    if variant.detail_level == "order":
+        return _bom_report(design, order_bom_lines(design))
 
     # 1. Extrusions (physical full-length frame & roof cut bars + door perimeter frames)
     ext_cuts: dict[str, list[float]] = defaultdict(list)
@@ -333,6 +341,8 @@ def build_bom(design: DesignGraph) -> BomReport:
 
     if variant.roof_style == "six-panel-bolted":
         add_misc("ROOF-BOLT-SET", 84, "sets", "14 individual M6 bolts/washers/slot-nuts × 6 roof panels (v3 spec).")
+    elif variant.roof_style == "two-panel-bolted":
+        add_misc("ROOF-SCREW-M6X18", 36, "sets", "Screws at 300 mm spacing round both roof sheets.")
     elif variant.roof_style == "four-panel-clamped":
         add_misc("TOGGLE-CLAMP-KIT", 16, "pcs", "4 quick-release clamps × 4 roof panels.")
     elif variant.roof_style == "three-panel-clamped":
@@ -372,7 +382,7 @@ def build_bom(design: DesignGraph) -> BomReport:
     add_misc("TABLE-ANCHOR-MDF20-KIT", 1, "kit", "8× CBR3030 interior hold-downs + M6×45 through-bolts + 60×30×4 mm MDF underside spreader plates + 7 m 30×4 mm EPDM base seal.")
 
     if variant.hose_system == "overhead-boom":
-        add_misc("HOSE-BOOM-KIT", 1, "kit")
+        add_misc("HOSE-ARM-KIT", 1, "kit")
     elif variant.hose_system == "xy-trolley":
         add_misc("HOSE-XY-TROLLEY-KIT", 1, "kit")
     add_misc(
@@ -390,6 +400,10 @@ def build_bom(design: DesignGraph) -> BomReport:
 
     add_misc("REAR-ELECTRICAL-KIT", 1, "kit")
 
+    return _bom_report(design, lines)
+
+
+def _bom_report(design: DesignGraph, lines: list[BomLineItem]) -> BomReport:
     t_min = round(sum(item.total_price_eur.min for item in lines), 2)
     t_nom = round(sum(item.total_price_eur.nominal for item in lines), 2)
     t_max = round(sum(item.total_price_eur.max for item in lines), 2)
@@ -429,6 +443,7 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         "four-panel-clamped": 16,
         "three-panel-clamped": 12,
         "two-panel-hinged": 4,
+        "two-panel-bolted": sum(len(f.points_mm) for f in design.fixings if f.clamps_part_id.startswith("roof-panel-")) or 36,
         "one-piece-single-beam": 6,
     }[variant.roof_style]
     roof_remove_s = {
@@ -436,6 +451,7 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         "four-panel-clamped": 25.0,
         "three-panel-clamped": 20.0,
         "two-panel-hinged": 10.0,
+        "two-panel-bolted": 300.0,
         "one-piece-single-beam": 30.0,
     }[variant.roof_style]
 
@@ -444,6 +460,10 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         d.hinge_count * 4 + (58 if d.mechanism == "bifold-track" else 6) for d in design.doors
     )
     wall_fasteners = 48 if variant.include_shear_walls else 32
+    if design.fixings:
+        joint_fasteners = sum(JOINTS[c.catalog_id].fastener_count for c in design.connectors)
+        door_fasteners = 0
+        wall_fasteners = sum(len(f.points_mm) for f in design.fixings if not f.clamps_part_id.startswith("roof-panel-"))
     total_fasteners = joint_fasteners + door_fasteners + roof_fasteners + wall_fasteners
 
     printed_parts = sum(d.printed_parts_count for d in design.doors) + 3
@@ -485,7 +505,7 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
     two_person_steps = 1
     if variant.front_doors == "glass-4mm-inset":
         two_person_steps += 2
-    if variant.roof_style in ("two-panel-hinged", "one-piece-single-beam"):
+    if variant.roof_style in ("two-panel-hinged", "two-panel-bolted", "one-piece-single-beam"):
         two_person_steps += 1
 
     score = 100.0
@@ -497,7 +517,9 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
     score = round(max(5.0, min(100.0, score)), 1)
 
     notes: list[str] = []
-    if roof_fasteners >= 60:
+    if variant.roof_style == "two-panel-bolted":
+        notes.append(f"Roof is bolted down with {roof_fasteners} screws; it braces the frame and is not a service hatch.")
+    elif roof_fasteners >= 60:
         notes.append(f"{roof_fasteners} roof bolts make routine overhead CNC access slow (~7 min/panel).")
     else:
         notes.append(f"Tool-free roof access in ~{roof_remove_s:.0f} s ({roof_fasteners} latches).")
@@ -791,11 +813,14 @@ def compute_scorecard(
 def evaluate_variant(variant: VariantSpec) -> VariantEvaluation:
     """End-to-end deterministic evaluation of a single VariantSpec."""
     design = compile_variant(variant)
-    fea = run_fea(design)
-    mujoco = run_mujoco_suite(design, fea)
+    air = run_airflow(design)
+    fea = run_fea(design, max(400.0, air.fault_pa) if variant.detail_level == "order" else 400.0)
+    mujoco = run_mujoco_suite(design, fea, air.operating_pa)
     bom = build_bom(design)
     mount = compute_mountability(design, bom)
     invariants = evaluate_invariants(design, fea, mujoco, mount)
+    if variant.detail_level == "order":
+        invariants += order_invariants(design, fea, mujoco, air)
     scorecard = compute_scorecard(fea, mujoco, bom, mount, invariants)
     return VariantEvaluation(
         design=design,
@@ -805,11 +830,15 @@ def evaluate_variant(variant: VariantSpec) -> VariantEvaluation:
         mountability=mount,
         invariants=invariants,
         scorecard=scorecard,
+        airflow=air,
+        order=order_readiness(design, invariants, mujoco),
     )
 
 
 def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
     """Run single-factor what-if A/B ablations from a chosen baseline variant."""
+    # Compare like with like: the detailed hardware exists for one design only.
+    variant = variant.model_copy(update={"detail_level": "concept", "measurements": {}})
     base = evaluate_variant(variant)
     candidates: list[tuple[str, str, str, VariantSpec]] = []
 
@@ -843,7 +872,7 @@ def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
     if variant.roof_style != "three-panel-clamped":
         add_mod("Switch roof to 3-panel clamped", "roof_style", "three-panel-clamped", roof_style="three-panel-clamped")
     if variant.hose_system != "overhead-boom":
-        add_mod("Switch hose to overhead boom", "hose_system", "overhead-boom", hose_system="overhead-boom")
+        add_mod("Switch hose to overhead arm", "hose_system", "overhead-boom", hose_system="overhead-boom")
     if variant.dimensions.height_mm < 1060.0:
         dims_tall = variant.dimensions.model_copy(update={"height_mm": 1080.0})
         add_mod("Raise height to 1080 mm", "height_mm", "1080", dimensions=dims_tall)
@@ -902,7 +931,9 @@ def compare_variants(variants: list[VariantSpec]) -> ComparisonSummary:
             pareto_ids.append(a.design.variant.id)
 
     passing = [e for e in evals if e.scorecard.all_hard_passed]
-    pool = passing if passing else evals
+    # A design that can actually be ordered beats a concept, whatever the concept scores.
+    orderable = [e for e in passing if e.order and e.order.digital_pass]
+    pool = orderable or passing or evals
     best = max(pool, key=lambda e: e.scorecard.overall_score)
 
     return ComparisonSummary(

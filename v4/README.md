@@ -6,7 +6,13 @@ and A/B variant studio for the Shapeoko 5 Pro 4×4 enclosure.
 Unlike `v3/` (which verifies nominal OpenCascade CAD clearances on one
 imperative design), `v4/` compiles a declarative typed schema (`v4/schema/`)
 into two real physical solvers, cost & mountability scoring, and fabrication
-exports in **~0.08 s per variant**:
+exports. The order-grade design takes about 7 s, concepts about 1 s:
+
+**Only `hybrid-3060-sliding` is order-grade.** Its brackets, fixings, panes,
+tracks and stops are modelled and gated. The other presets are comparison
+concepts. See [docs/ORDER_EVIDENCE.md](docs/ORDER_EVIDENCE.md) for sources,
+assumptions and design changes. The **Can I order this?** panel takes the 12
+measurements that must be made on the real machine and only then says "Ready".
 
 1. **3D Semi-Rigid Frame + Shear Diaphragm + Plate FEA** (`enclosure_v4/fea.py`):
    - Exact 12-DOF Timoshenko beam-column stiffness with static-condensed
@@ -24,10 +30,13 @@ exports in **~0.08 s per variant**:
      and **2 mm misalignment/warp jam testing**.
    - Tabletop tip-over stability with all doors open + **180 N CNC E-stop
      lateral impulse** tilt-and-recovery replay.
-   - Articulated 6-segment Nilfisk dust-hose sweep across full 4×4 CNC XY
-     travel (incorporating PR #23 headroom & bend-radius findings).
-3. **18 Explicit Invariants, Ablations & A/B Benchmarking** (`enclosure_v4/scoring.py`):
-   - 13 hard gates + 5 advisory checks spanning structure, dynamics, geometry,
+   - Articulated dust-hose sweep across full 4×4 CNC XYZ travel on a passive
+     swinging arm, with drag read from the constraint force (incorporating PR #23 headroom & bend-radius findings).
+   - 3D top-hung sliding doors: rollers, floor-guide contact, seals, off-centre
+     pull, vacuum running, and an end-stop slam (order-grade design).
+   - Any solver reset fails the check instead of being reported as a result.
+3. **Explicit Invariants, Ablations & A/B Benchmarking** (`enclosure_v4/scoring.py`):
+   - 15 hard gates for concepts and 32 for the order-grade design, plus advisories, spanning structure, dynamics, geometry,
      4×4 workpiece loading, right-wall passive baffled airflow (`>= 2× hose bore`),
      hose headroom/drag, and mounting complexity.
    - Portugal/EU `[min, nominal, max]` EUR BOM estimates with explicit
@@ -72,15 +81,16 @@ For hot-reload frontend development, run the backend on port `8004` and
 cd v4
 uv run python -m enclosure_v4.cli benchmark
 uv run python -m enclosure_v4.cli export-schemas --out schema
-uv run python -m enclosure_v4.cli export --variant hybrid-3060-lift-off --out artifacts
+uv run python -m enclosure_v4.cli export --variant hybrid-3060-sliding --out artifacts
 ```
 
 ## Validation & Physical Limits
 
 ```sh
 cd v4
-uv run pytest
-uv run ruff check backend
+uv run --extra cad pytest   # without the extra, the exact CAD test is skipped
+uv run --extra cad python scripts/verify_exact_cad.py
+uv run ruff check backend scripts
 uv run pyright
 cd frontend
 npm test
@@ -92,5 +102,5 @@ npm run build
 ($K_\theta$), hinge couple stiffnesses, actual Shapeoko 5 Pro Z-home obstacle
 height, and Nilfisk hose bend stiffness remain modeled with explicit
 conservative uncertainty ranges until confirmed physically on real hardware.
-Do not order custom tempered glass or final hose fittings without confirming
-real machine dimensions first.
+Do not order anything until the order gate says "Ready", and build one test
+corner first: bracket stiffness is assumed.

@@ -7,21 +7,25 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Literal
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import numpy as np
-from scipy import linalg
+from scipy import linalg, sparse
+from scipy.sparse.linalg import eigsh
 
 from .catalog import HINGES, PANELS, PROFILES
 from .schema import (
     BeamMember,
     DesignGraph,
+    DoorMechanism,
     DoorSagResult,
     FeaReport,
     JointConnection,
     JointLoadResult,
     LoadCaseResult,
     ModalMode,
+    PanelElement,
     PanelFlexResult,
     UncertaintySensitivityItem,
 )
@@ -125,29 +129,35 @@ def local_beam_stiffness_12x12(
     Iy: float,
     J: float,
     L: float,
-    k_rot_i: float | None = None,
-    k_rot_j: float | None = None,
+    k_rot_i: float | tuple[float, float, float] | None = None,
+    k_rot_j: float | tuple[float, float, float] | None = None,
     shear_kappa: float = 0.45,
 ) -> np.ndarray:
-    """12x12 3D Timoshenko beam stiffness with optional semi-rigid bending springs."""
+    """12x12 3D Timoshenko beam stiffness with optional semi-rigid end springs.
+
+    A scalar spring acts on both bending axes (torsion rigid). A tuple gives separate
+    springs about local x (torsion), y and z, for connectors that are only stiff in-plane.
+    """
+    (tx_i, ty_i, tz_i) = k_rot_i if isinstance(k_rot_i, tuple) else (None, k_rot_i, k_rot_i)
+    (tx_j, ty_j, tz_j) = k_rot_j if isinstance(k_rot_j, tuple) else (None, k_rot_j, k_rot_j)
     k_loc = np.zeros((12, 12), dtype=float)
     ea_l = E * A / L
     k_loc[0, 0] = k_loc[6, 6] = ea_l
     k_loc[0, 6] = k_loc[6, 0] = -ea_l
 
-    gj_l = G * J / L
+    gj_l = 1.0 / (L / (G * J) + sum(1.0 / k for k in (tx_i, tx_j) if k is not None))
     k_loc[3, 3] = k_loc[9, 9] = gj_l
     k_loc[3, 9] = k_loc[9, 3] = -gj_l
 
     A_s = A * shear_kappa
 
-    k_xy = _bending_4x4_semirigid(E, Iy, G, A_s, L, k_rot_i, k_rot_j)
+    k_xy = _bending_4x4_semirigid(E, Iy, G, A_s, L, tz_i, tz_j)
     xy_idx = [1, 5, 7, 11]
     for a in range(4):
         for b in range(4):
             k_loc[xy_idx[a], xy_idx[b]] += k_xy[a, b]
 
-    k_xz = _bending_4x4_semirigid(E, Ix, G, A_s, L, k_rot_i, k_rot_j)
+    k_xz = _bending_4x4_semirigid(E, Ix, G, A_s, L, ty_i, ty_j)
     xz_idx = [2, 4, 8, 10]
     signs = [1.0, -1.0, 1.0, -1.0]
     for a in range(4):
@@ -164,320 +174,458 @@ def _transform_12x12(R: np.ndarray) -> np.ndarray:
     return T
 
 
+Scenario = Literal["conservative", "nominal", "rigid", "stiff"]
+HOSE_SUPPORT_KG = 4.6  # boom, plates and the hose it carries
+SEGMENTS = 4  # elements per member between design nodes
+
+
 def _joint_spring_value(
-    joint: JointConnection | None,
-    scenario: Literal["conservative", "nominal", "rigid", "stiff"],
-) -> float | None:
+    joint: JointConnection | None, scenario: Scenario, R: np.ndarray
+) -> tuple[float, float, float] | None:
+    """Joint rotational stiffness resolved onto the member's local x, y, z axes."""
     if joint is None or scenario == "rigid":
         return None
-    if scenario == "conservative":
-        return joint.rotational_stiffness_nmm_per_rad.min
-    if scenario == "stiff":
-        return joint.rotational_stiffness_nmm_per_rad.max
-    return joint.rotational_stiffness_nmm_per_rad.nominal
+    r = joint.rotational_stiffness_nmm_per_rad
+    k = {"conservative": r.min, "nominal": r.nominal, "stiff": r.max}[scenario]
+    local = (R**2) @ (k * np.array(joint.axis_stiffness_factors))
+    return (float(local[0]), float(local[1]), float(local[2]))
 
 
-def _assemble_frame_system(
-    design: DesignGraph,
-    scenario: Literal["conservative", "nominal", "rigid", "stiff"],
-) -> tuple[
-    np.ndarray,
-    np.ndarray,
-    dict[str, int],
-    list[tuple[BeamMember, np.ndarray, np.ndarray, float, float | None, float | None]],
-]:
-    """Assemble global K (stiffness) and M (lumped mass, N*s^2/mm) matrices."""
-    node_idx = {n.id: idx for idx, n in enumerate(design.nodes)}
-    node_xyz = {n.id: np.array(n.xyz_mm, dtype=float) for n in design.nodes}
-    joints_by_id = {j.id: j for j in design.joints}
+@dataclass(frozen=True)
+class Segment:
+    beam: BeamMember
+    T: np.ndarray
+    k_loc: np.ndarray
+    dofs: list[int]
+    length_mm: float
+    joint_i: str | None
+    joint_j: str | None
 
-    ndof = 6 * len(design.nodes)
-    K = np.zeros((ndof, ndof), dtype=float)
-    M = np.zeros((ndof, ndof), dtype=float)
-    beam_cache: list[tuple[BeamMember, np.ndarray, np.ndarray, float, float | None, float | None]] = []
+
+@dataclass(frozen=True)
+class Sheet:
+    """A screwed sheet: an in-plane body with 3 DOF tied to the bars through each fastener group."""
+
+    panel_id: str
+    base_dof: int
+    ties: list[tuple[int, float, np.ndarray]]  # (frame node, spring N/mm, 2x9 relative-displacement map)
+    axes: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class FrameSystem:
+    """Refined frame mesh. Design nodes keep indices 0..n-1; interior beam nodes follow."""
+
+    K: np.ndarray
+    M: np.ndarray
+    node_idx: dict[str, int]
+    xyz: np.ndarray
+    beam_nodes: dict[str, list[int]]
+    segments: list[Segment]
+    fixed: list[int]
+    free: np.ndarray
+    chol: Any
+    shear_panels: list[tuple[str, int, int, np.ndarray, float]]
+    sheets: list[Sheet]
+
+
+def _bar_id(beam_id: str) -> str:
+    return "-".join(beam_id.split("-")[:3]) if beam_id.startswith(("rail-", "roof-bar-")) else beam_id
+
+
+def _fastener_slip_modulus(density: float, scenario: Scenario) -> float:
+    """EC5 slip modulus of an M6 fixing in panel material (N/mm), widened for clearance holes."""
+    return density**1.5 * 6.0 / 23.0 * {"conservative": 0.35, "nominal": 1.0, "stiff": 2.0, "rigid": 2.0}[scenario]
+
+
+def panel_racking_stiffness(
+    G: float, t: float, width: float, height: float, scenario: Scenario, spacing: float | None, density: float
+) -> float:
+    """In-plane shear stiffness (N/mm) of one sheathing panel.
+
+    With a known fixing schedule: panel shear in series with fastener slip, using the EC5
+    slip modulus for a bolt in panel material (rho^1.5 d / 23). Without one, the legacy
+    fixed fraction of the panel's own shear stiffness.
+    """
+    k_panel = G * t * width / height
+    if spacing is None:
+        return {"conservative": 0.18, "nominal": 0.35, "stiff": 0.50, "rigid": 0.65}[scenario] * k_panel
+    k_ser = _fastener_slip_modulus(density, scenario)
+    k_fast = width * k_ser / (2.0 * spacing * (1.0 + height / width))
+    return 1.0 / (1.0 / k_panel + 1.0 / k_fast)
+
+
+def _panel_cells(pnl: PanelElement, n: int = 10) -> np.ndarray:
+    k = "xyz".index(pnl.normal_axis)
+    axes = [i for i in range(3) if i != k]
+    pts = np.tile(np.array(pnl.center_mm), (n * n, 1))
+    frac = (np.arange(n) + 0.5) / n - 0.5
+    u, v = np.meshgrid(frac, frac)
+    pts[:, axes[0]] += u.ravel() * pnl.size_mm[axes[0]]
+    pts[:, axes[1]] += v.ravel() * pnl.size_mm[axes[1]]
+    return pts
+
+
+def _support_nodes(pnl: PanelElement, xyz: np.ndarray) -> np.ndarray:
+    """Mesh nodes of bars lying in the panel's plane and within its outline."""
+    k = "xyz".index(pnl.normal_axis)
+    c, half = np.array(pnl.center_mm), np.array(pnl.size_mm) / 2
+    ok = np.abs(xyz[:, k] - c[k]) < 90.0
+    for i in range(3):
+        if i != k:
+            ok &= np.abs(xyz[:, i] - c[i]) < half[i] + 45.0
+    idx = np.flatnonzero(ok)
+    return idx if len(idx) else np.array([int(np.argmin(np.linalg.norm(xyz - c, axis=1)))])
+
+
+def _spread(pnl: PanelElement, xyz: np.ndarray) -> list[tuple[int, float]]:
+    """Fraction of a uniform panel load reaching each supporting node (nearest-edge tributary)."""
+    sup = _support_nodes(pnl, xyz)
+    cells = _panel_cells(pnl)
+    near = sup[np.argmin(np.linalg.norm(cells[:, None, :] - xyz[sup][None, :, :], axis=2), axis=1)]
+    ids, counts = np.unique(near, return_counts=True)
+    return [(int(i), float(n) / len(cells)) for i, n in zip(ids, counts, strict=True)]
+
+
+_DOOR_POST = {"front-left": "post-fl", "front-right": "post-fr", "left-rear": "post-rl", "back-right": "post-rr"}
+
+
+def _door_support_nodes(design: DesignGraph, door: DoorMechanism, sys_nodes: dict[str, list[int]], xyz: np.ndarray) -> list[int]:
+    """Post nodes nearest the outer hinges, or top-rail nodes under a sliding door's rollers."""
+    c = np.array(door.hinge_pivot_mm)
+    if door.mechanism == "sliding-exterior":
+        pre = "rail-left-top" if door.side == "left-rear" else "rail-back-top"
+        rail = [i for b, ns in sys_nodes.items() if b.startswith(pre) for i in ns]
+        ax = 1 if door.side == "left-rear" else 0
+        return [min(rail, key=lambda i: abs(xyz[i, ax] - (c[ax] + s * 0.3 * door.leaf_width_mm))) for s in (-1, 1)]
+    post = sys_nodes[_DOOR_POST[door.side]]
+    zs = door.hinge_z_stations_mm or [c[2] - door.leaf_height_mm * 0.4, c[2] + door.leaf_height_mm * 0.4]
+    return [min(post, key=lambda i: abs(xyz[i, 2] - z)) for z in (min(zs), max(zs))]
+
+
+def _assemble_frame_system(design: DesignGraph, scenario: Scenario) -> FrameSystem:
+    """Assemble stiffness and lumped mass on a refined mesh, and factorise the free block."""
+    node_idx = {n.id: i for i, n in enumerate(design.nodes)}
+    coords = [np.array(n.xyz_mm, dtype=float) for n in design.nodes]
+    joints = {j.id: j for j in design.joints}
+    beam_nodes: dict[str, list[int]] = {}
+    for bm in design.beams:
+        pi, pj = coords[node_idx[bm.node_i]], coords[node_idx[bm.node_j]]
+        inner = []
+        for k in range(1, SEGMENTS):
+            inner.append(len(coords))
+            coords.append(pi + (pj - pi) * k / SEGMENTS)
+        beam_nodes[bm.id] = [node_idx[bm.node_i], *inner, node_idx[bm.node_j]]
+    xyz = np.array(coords)
+    screwed = [f for f in design.fixings if f.clamps_part_id.startswith(("wall-", "roof-panel-"))]
+    n_frame = 6 * len(xyz)
+    ndof = n_frame + 3 * len(screwed)
+    K = np.zeros((ndof, ndof))
+    M = np.zeros((ndof, ndof))
+    segments: list[Segment] = []
 
     for bm in design.beams:
         prof = PROFILES[bm.catalog_id]
-        pi = node_xyz[bm.node_i]
-        pj = node_xyz[bm.node_j]
-        R, L = _beam_rotation_matrix(pi, pj, bm.roll_deg)
+        chain = beam_nodes[bm.id]
+        for s_i, (a, b) in enumerate(zip(chain[:-1], chain[1:], strict=True)):
+            R, L = _beam_rotation_matrix(xyz[a], xyz[b], bm.roll_deg)
+            ji = bm.joint_i_id if s_i == 0 else None
+            jj = bm.joint_j_id if s_i == SEGMENTS - 1 else None
+            k_loc = local_beam_stiffness_12x12(
+                E=prof.e_mpa, G=prof.g_mpa, A=prof.area_mm2, Ix=prof.ix_mm4, Iy=prof.iy_mm4, J=prof.j_mm4, L=L,
+                k_rot_i=_joint_spring_value(joints.get(ji) if ji else None, scenario, R),
+                k_rot_j=_joint_spring_value(joints.get(jj) if jj else None, scenario, R),
+            )
+            T = _transform_12x12(R)
+            dofs = list(range(6 * a, 6 * a + 6)) + list(range(6 * b, 6 * b + 6))
+            K[np.ix_(dofs, dofs)] += T.T @ k_loc @ T
+            m_half = 0.5 * (L / 1000.0) * prof.mass_kg_per_m * 1e-3
+            for e in (a, b):
+                for k in range(3):
+                    M[6 * e + k, 6 * e + k] += m_half
+                    M[6 * e + 3 + k, 6 * e + 3 + k] += m_half * L * L / 24.0
+            segments.append(Segment(bm, T, k_loc, dofs, L, ji, jj))
 
-        ji = joints_by_id.get(bm.joint_i_id) if bm.joint_i_id else None
-        jj = joints_by_id.get(bm.joint_j_id) if bm.joint_j_id else None
-        ki = _joint_spring_value(ji, scenario)
-        kj = _joint_spring_value(jj, scenario)
-
-        k_loc = local_beam_stiffness_12x12(
-            E=prof.e_mpa,
-            G=prof.g_mpa,
-            A=prof.area_mm2,
-            Ix=prof.ix_mm4,
-            Iy=prof.iy_mm4,
-            J=prof.j_mm4,
-            L=L,
-            k_rot_i=ki,
-            k_rot_j=kj,
-        )
-        T = _transform_12x12(R)
-        k_glob = T.T @ k_loc @ T
-
-        ii = node_idx[bm.node_i]
-        jj_idx = node_idx[bm.node_j]
-        dofs = list(range(6 * ii, 6 * ii + 6)) + list(range(6 * jj_idx, 6 * jj_idx + 6))
-        K[np.ix_(dofs, dofs)] += k_glob
-
-        m_half = 0.5 * (L / 1000.0) * prof.mass_kg_per_m * 1e-3
-        rot_inertia = m_half * (L * L / 24.0)
-        for end_i in (ii, jj_idx):
-            for a in range(3):
-                M[6 * end_i + a, 6 * end_i + a] += m_half
-            for a in range(3, 6):
-                M[6 * end_i + a, 6 * end_i + a] += rot_inertia
-
-        beam_cache.append((bm, T, k_loc, L, ki, kj))
-
-    slip_factor = {
-        "conservative": 0.18,
-        "nominal": 0.35,
-        "stiff": 0.50,
-        "rigid": 0.65,
-    }[scenario]
-
+    spacing = {f.clamps_part_id: f.max_spacing_mm for f in design.fixings}
+    shear: list[tuple[str, int, int, np.ndarray, float]] = []
     for pnl in design.panels:
         spec = PANELS[pnl.catalog_id]
-        vol_m3 = (pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2]) / 1e9
-        m_panel = vol_m3 * spec.density_kg_per_m3 * 1e-3
-
-        if pnl.corner_node_ids:
-            m_each = m_panel / len(pnl.corner_node_ids)
-            for nid in pnl.corner_node_ids:
-                ni = node_idx[nid]
-                for a in range(3):
-                    M[6 * ni + a, 6 * ni + a] += m_each
-        elif pnl.assembly == "roof":
-            top_nodes = [n.id for n in design.nodes if n.xyz_mm[2] > design.variant.dimensions.height_mm * 0.8]
-            m_each = m_panel / max(1, len(top_nodes))
-            for nid in top_nodes:
-                ni = node_idx[nid]
-                for a in range(3):
-                    M[6 * ni + a, 6 * ni + a] += m_each
-
-        if pnl.structural_shear and len(pnl.corner_node_ids) == 4:
-            c0, c1, c2, c3 = pnl.corner_node_ids
-            p0, p1, _p2, p3 = node_xyz[c0], node_xyz[c1], node_xyz[c2], node_xyz[c3]
-            width = float(np.linalg.norm(p1 - p0))
-            height = float(np.linalg.norm(p3 - p0))
+        m_panel = pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2] / 1e9 * spec.density_kg_per_m3 * 1e-3
+        if pnl.assembly not in _DOOR_POST:
+            for i, f in _spread(pnl, xyz):
+                for k in range(3):
+                    M[6 * i + k, 6 * i + k] += f * m_panel
+        if pnl.structural_shear and len(pnl.corner_node_ids) == 4 and pnl.id not in spacing:
+            c0, c1, c2, c3 = (node_idx[c] for c in pnl.corner_node_ids)
+            width = float(np.linalg.norm(xyz[c1] - xyz[c0]))
+            height = float(np.linalg.norm(xyz[c3] - xyz[c0]))
             if width > 10.0 and height > 10.0:
-                k_shear = slip_factor * spec.g_mpa * pnl.thickness_mm * width / height
-                diag_len = math.hypot(width, height)
-                cos_a = width / diag_len
+                k_shear = panel_racking_stiffness(
+                    spec.g_mpa, pnl.thickness_mm, width, height, scenario, spacing.get(pnl.id), spec.density_kg_per_m3
+                )
+                cos_a = width / math.hypot(width, height)
                 k_diag = k_shear / max(0.05, 2.0 * cos_a * cos_a)
-                for na, nb in ((c0, c2), (c1, c3)):
-                    pa, pb = node_xyz[na], node_xyz[nb]
-                    dvec = pb - pa
-                    dlen = float(np.linalg.norm(dvec))
-                    u = dvec / dlen
+                for ia, ib in ((c0, c2), (c1, c3)):
+                    u = (xyz[ib] - xyz[ia]) / float(np.linalg.norm(xyz[ib] - xyz[ia]))
                     ke = k_diag * np.outer(u, u)
-                    ia, ib = node_idx[na], node_idx[nb]
-                    da = list(range(6 * ia, 6 * ia + 3))
-                    db = list(range(6 * ib, 6 * ib + 3))
+                    da, db = np.arange(6 * ia, 6 * ia + 3), np.arange(6 * ib, 6 * ib + 3)
                     K[np.ix_(da, da)] += ke
                     K[np.ix_(db, db)] += ke
                     K[np.ix_(da, db)] -= ke
                     K[np.ix_(db, da)] -= ke
+                    shear.append((pnl.id, ia, ib, u, k_diag))
+
+    sheets: list[Sheet] = []
+    panels = {p.id: p for p in design.panels}
+    for si, fg in enumerate(screwed):
+        pnl = panels[fg.clamps_part_id]
+        spec = PANELS[pnl.catalog_id]
+        base = n_frame + 3 * si
+        k_ax = "xyz".index(pnl.normal_axis)
+        ax = [i for i in range(3) if i != k_ax]
+        w, h = pnl.size_mm[ax[0]], pnl.size_mm[ax[1]]
+        # Per-fastener spring, softened so the sheet's own shear flexibility is included.
+        k_ser = _fastener_slip_modulus(spec.density_kg_per_m3, scenario)
+        ratio = panel_racking_stiffness(spec.g_mpa, pnl.thickness_mm, w, h, scenario, fg.max_spacing_mm, spec.density_kg_per_m3) / (
+            w * k_ser / (2.0 * fg.max_spacing_mm * (1.0 + h / w))
+        )
+        bars = np.array(sorted({i for bid, c in beam_nodes.items() if _bar_id(bid) in fg.into_part_ids for i in c}))
+        count: dict[int, int] = {}
+        for pt in fg.points_mm:
+            i = int(bars[np.argmin(np.linalg.norm(xyz[bars] - np.array(pt), axis=1))])
+            count[i] = count.get(i, 0) + 1
+        ties: list[tuple[int, float, np.ndarray]] = []
+        c0_xy = np.array(pnl.center_mm)[ax]
+        for i, n in count.items():
+            dx, dy = xyz[i, ax] - c0_xy
+            B = np.zeros((2, 5))  # node u, node v, sheet u, sheet v, sheet rotation (scaled by 1000 mm)
+            B[0] = (1, 0, -1, 0, dy / 1000.0)
+            B[1] = (0, 1, 0, -1, -dx / 1000.0)
+            kt = n * k_ser * ratio
+            dofs = [6 * i + ax[0], 6 * i + ax[1], base, base + 1, base + 2]
+            K[np.ix_(dofs, dofs)] += kt * B.T @ B
+            ties.append((i, kt / n, B))
+        for k in range(3):
+            M[base + k, base + k] += 1e-9
+        sheets.append(Sheet(pnl.id, base, ties, (ax[0], ax[1])))
 
     for d in design.doors:
-        m_door = (d.leaf_mass_kg + d.secondary_mass_kg) * 1e-3
-        target_nodes = {
-            "front-left": ["N_FL_B", "N_FL_T"],
-            "front-right": ["N_FR_B", "N_FR_T"],
-            "left-rear": ["N_RL_B", "N_RL_T"],
-            "back-right": ["N_RR_B", "N_RR_T"],
-        }[d.side]
-        for nid in target_nodes:
-            ni = node_idx[nid]
-            for a in range(3):
-                M[6 * ni + a, 6 * ni + a] += 0.5 * m_door
+        for i in _door_support_nodes(design, d, beam_nodes, xyz):
+            for k in range(3):
+                M[6 * i + k, 6 * i + k] += 0.5 * (d.leaf_mass_kg + d.secondary_mass_kg) * 1e-3
 
-    return K, M, node_idx, beam_cache
+    if design.variant.hose_system != "straight-placeholder":
+        mids = [node_idx[n.id] for n in design.nodes if n.tag == "roof-bar-mid"]
+        for i in mids:
+            for k in range(3):
+                M[6 * i + k, 6 * i + k] += HOSE_SUPPORT_KG / len(mids) * 1e-3
+
+    fixed = _constrained_dofs(design, node_idx, beam_nodes, xyz)
+    free = np.setdiff1d(np.arange(ndof), fixed)
+    try:
+        chol = linalg.cho_factor(K[np.ix_(free, free)])
+    except linalg.LinAlgError as exc:
+        raise ValueError(f"{design.variant.id}: frame is a mechanism (stiffness is not positive definite)") from exc
+    return FrameSystem(K, M, node_idx, xyz, beam_nodes, segments, fixed, free, chol, shear, sheets)
 
 
-def _constrained_dofs(design: DesignGraph, node_idx: dict[str, int]) -> list[int]:
-    fixed: list[int] = []
+def _constrained_dofs(
+    design: DesignGraph, node_idx: dict[str, int], beam_nodes: dict[str, list[int]], xyz: np.ndarray
+) -> list[int]:
+    fixed: set[int] = set()
     for n in design.nodes:
         i = node_idx[n.id]
         if n.support == "fixed":
-            fixed.extend(range(6 * i, 6 * i + 6))
+            fixed.update(range(6 * i, 6 * i + 6))
         elif n.support == "pinned":
-            fixed.extend([6 * i, 6 * i + 1, 6 * i + 2])
+            fixed.update((6 * i, 6 * i + 1, 6 * i + 2))
         elif n.support == "table-contact":
-            fixed.append(6 * i + 2)
+            fixed.add(6 * i + 2)
             if n.tag == "corner-base":
-                fixed.extend([6 * i, 6 * i + 1])
-    return sorted(set(fixed))
+                fixed.update((6 * i, 6 * i + 1))
+    # Bottom rails lie on the table along their whole length.
+    for bid, chain in beam_nodes.items():
+        if bid.startswith("rail-") and "-bot" in bid:
+            fixed.update(6 * i + 2 for i in chain)
+    if design.connectors:
+        # Order-grade designs are held where their table brackets are, not at the bare corners.
+        bottom = sorted({i for b, c in beam_nodes.items() if b.startswith("rail-") and "-bot" in b for i in c})
+        for n in design.nodes:
+            if n.tag == "corner-base":
+                fixed.difference_update((6 * node_idx[n.id], 6 * node_idx[n.id] + 1))
+        for p in design.visual_parts:
+            if p.id.startswith("hw-table-anchor-"):
+                i = min(bottom, key=lambda j: float(np.linalg.norm(xyz[j, :2] - np.array(p.center_mm[:2]))))
+                fixed.update((6 * i, 6 * i + 1))
+    return sorted(fixed)
 
 
-def _gravity_load_vector(design: DesignGraph, node_idx: dict[str, int]) -> np.ndarray:
-    F = np.zeros(6 * len(design.nodes), dtype=float)
-    for bm in design.beams:
-        prof = PROFILES[bm.catalog_id]
-        w_n = (bm.length_mm / 1000.0) * prof.mass_kg_per_m * 9.81
-        F[6 * node_idx[bm.node_i] + 2] -= 0.5 * w_n
-        F[6 * node_idx[bm.node_j] + 2] -= 0.5 * w_n
-
-    top_nodes = [n.id for n in design.nodes if n.xyz_mm[2] > design.variant.dimensions.height_mm * 0.8]
+def _gravity_load_vector(design: DesignGraph, fs: FrameSystem) -> np.ndarray:
+    F = np.zeros(len(fs.K))
+    for seg in fs.segments:
+        w = seg.length_mm / 1000.0 * PROFILES[seg.beam.catalog_id].mass_kg_per_m * 9.81
+        F[seg.dofs[2]] -= 0.5 * w
+        F[seg.dofs[8]] -= 0.5 * w
     for pnl in design.panels:
-        if pnl.assembly == "roof":
-            spec = PANELS[pnl.catalog_id]
-            vol_m3 = (pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2]) / 1e9
-            w_n = vol_m3 * spec.density_kg_per_m3 * 9.81
-            for nid in top_nodes:
-                F[6 * node_idx[nid] + 2] -= w_n / max(1, len(top_nodes))
-        elif pnl.corner_node_ids:
-            spec = PANELS[pnl.catalog_id]
-            vol_m3 = (pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2]) / 1e9
-            w_n = vol_m3 * spec.density_kg_per_m3 * 9.81
-            for nid in pnl.corner_node_ids:
-                F[6 * node_idx[nid] + 2] -= w_n / len(pnl.corner_node_ids)
-
+        if pnl.assembly in _DOOR_POST:
+            continue
+        spec = PANELS[pnl.catalog_id]
+        w = pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2] / 1e9 * spec.density_kg_per_m3 * 9.81
+        for i, f in _spread(pnl, fs.xyz):
+            F[6 * i + 2] -= f * w
     for d in design.doors:
-        w_n = (d.leaf_mass_kg + d.secondary_mass_kg) * 9.81
-        post_top = {
-            "front-left": "N_FL_T",
-            "front-right": "N_FR_T",
-            "left-rear": "N_RL_T",
-            "back-right": "N_RR_T",
-        }[d.side]
-        F[6 * node_idx[post_top] + 2] -= w_n
+        w = (d.leaf_mass_kg + d.secondary_mass_kg) * 9.81
+        for i in _door_support_nodes(design, d, fs.beam_nodes, fs.xyz):
+            F[6 * i + 2] -= 0.5 * w
+            if d.mechanism == "sliding-exterior":
+                # The track hangs the door about 65 mm outboard of the rail axis.
+                F[6 * i + (4 if d.side == "left-rear" else 3)] -= 0.5 * w * 65.0
+    if design.variant.hose_system != "straight-placeholder":
+        for i in _roof_mid(design, fs):
+            F[6 * i + 2] -= HOSE_SUPPORT_KG * 9.81 / len(_roof_mid(design, fs))
     return F
 
 
+def _roof_mid(design: DesignGraph, fs: FrameSystem) -> list[int]:
+    ids = [fs.node_idx[n.id] for n in design.nodes if n.tag == "roof-bar-mid"]
+    return ids or [fs.node_idx["N_FM_T"]]
+
+
+def _open_door_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, extra_n: dict[str, float] | None = None) -> None:
+    """Hinge couple of each open swinging leaf, applied where its outer hinges are."""
+    for d in design.doors:
+        if d.mechanism not in ("swing", "bifold-track"):
+            continue
+        extra = (extra_n or {}).get(d.side, 0.0)
+        m = (d.leaf_mass_kg + 0.55 * d.secondary_mass_kg) * 9.81 * d.leaf_width_mm / 2 + extra * (d.leaf_width_mm - 50.0)
+        lo, hi = _door_support_nodes(design, d, fs.beam_nodes, fs.xyz)
+        axis, sgn = {"front-left": (1, -1), "front-right": (1, -1), "left-rear": (0, -1), "back-right": (1, 1)}[d.side]
+        h = m / max(100.0, fs.xyz[hi, 2] - fs.xyz[lo, 2])
+        F[6 * hi + axis] += sgn * h
+        F[6 * lo + axis] -= sgn * h
+        F[6 * lo + 2] -= extra
+
+
+def _suction_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, pressure_pa: float) -> None:
+    """Inward pressure on every roof, wall and door surface."""
+    centre = fs.xyz.mean(axis=0)
+    for pnl in design.panels:
+        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop")):
+            continue
+        k = "xyz".index(pnl.normal_axis)
+        area = float(np.prod([pnl.size_mm[i] for i in range(3) if i != k])) / 1e6
+        sign = -1.0 if pnl.center_mm[k] > centre[k] else 1.0
+        for i, f in _spread(pnl, fs.xyz):
+            F[6 * i + k] += sign * f * pressure_pa * area
+
+
 def _solve_load_case(
-    case_id: str,
-    name: str,
-    description: str,
-    design: DesignGraph,
-    scenario: Literal["conservative", "nominal", "rigid"],
-    K: np.ndarray,
-    node_idx: dict[str, int],
-    beam_cache: list[tuple[BeamMember, np.ndarray, np.ndarray, float, float | None, float | None]],
-    F: np.ndarray,
+    case_id: str, name: str, description: str, design: DesignGraph,
+    scenario: Literal["conservative", "nominal", "rigid"], fs: FrameSystem, F: np.ndarray,
 ) -> tuple[LoadCaseResult, float]:
     """Solve one load case and also return minimum column Euler buckling SF."""
-    ndof = K.shape[0]
-    fixed = _constrained_dofs(design, node_idx)
-    free = [i for i in range(ndof) if i not in fixed]
-
-    K_ff = K[np.ix_(free, free)] + 1e-6 * np.eye(len(free))
-    u = np.zeros(ndof, dtype=float)
-    u[free] = linalg.solve(K_ff, F[free], assume_a="sym")
+    u = np.zeros(len(F))
+    u[fs.free] = linalg.cho_solve(fs.chol, F[fs.free])
+    R = fs.K @ u - F
+    # Reactions exist only at supports; anything else is solver error.
+    residual = float(np.abs(R[fs.free]).max()) / max(1.0, float(np.abs(F).max()))
+    if residual > 1e-6 or not np.isfinite(u).all():
+        raise ValueError(f"{design.variant.id}/{case_id}: equilibrium residual {residual:.2e}")
+    react = np.zeros(len(F))
+    react[fs.fixed] = R[fs.fixed]
 
     node_disps: dict[str, tuple[float, float, float]] = {}
     node_rots: dict[str, tuple[float, float, float]] = {}
-    max_disp = 0.0
-    max_disp_node = design.nodes[0].id
-    racking = 0.0
-
+    max_disp, max_disp_node, racking = 0.0, design.nodes[0].id, 0.0
     for n in design.nodes:
-        i = node_idx[n.id]
-        ux, uy, uz = float(u[6 * i]), float(u[6 * i + 1]), float(u[6 * i + 2])
-        rx, ry, rz = float(u[6 * i + 3]), float(u[6 * i + 4]), float(u[6 * i + 5])
+        i = fs.node_idx[n.id]
+        ux, uy, uz, rx, ry, rz = (float(v) for v in u[6 * i:6 * i + 6])
         node_disps[n.id] = (round(ux, 4), round(uy, 4), round(uz, 4))
         node_rots[n.id] = (round(rx, 6), round(ry, 6), round(rz, 6))
         mag = math.sqrt(ux * ux + uy * uy + uz * uz)
         if mag > max_disp:
-            max_disp = mag
-            max_disp_node = n.id
+            max_disp, max_disp_node = mag, n.id
         if n.tag == "corner-top":
             racking = max(racking, math.hypot(ux, uy))
-
-    fm_idx = node_idx["N_FM_T"]
-    front_sag = max(0.0, -float(u[6 * fm_idx + 2]))
+    beam_disp = np.linalg.norm(u[: 6 * len(fs.xyz)].reshape(-1, 6)[:, :3], axis=1)
+    max_disp = max(max_disp, float(beam_disp.max()))
+    hdr = [i for b, ns in fs.beam_nodes.items() if b.startswith("rail-front-top") for i in ns]
+    front_sag = max(0.0, *(-float(u[6 * i + 2]) for i in hdr))
+    roof = [i for b, ns in fs.beam_nodes.items() if b.startswith("roof-") for i in ns]
+    roof_sag = max(0.0, *(-float(u[6 * i + 2]) for i in roof)) if roof else 0.0
 
     joints_by_id = {j.id: j for j in design.joints}
-    max_stress = 0.0
-    max_beam_util = 0.0
-    max_joint_util = 0.0
+    max_stress = max_beam_util = max_joint_util = 0.0
     worst_joint_id = design.joints[0].id if design.joints else "none"
     beam_utils: dict[str, float] = {}
     joint_loads: list[JointLoadResult] = []
     min_buckling_sf = 25.0
-
-    for bm, T, k_loc, L, _ki, _kj in beam_cache:
-        prof = PROFILES[bm.catalog_id]
-        ii = node_idx[bm.node_i]
-        jj = node_idx[bm.node_j]
-        dofs = list(range(6 * ii, 6 * ii + 6)) + list(range(6 * jj, 6 * jj + 6))
-        f_loc = k_loc @ (T @ u[dofs])
-        # Compression at node i is +Fx_i; check Euler buckling on vertical posts
-        n_comp = max(0.0, float(f_loc[0]))
+    for seg in fs.segments:
+        bm, prof = seg.beam, PROFILES[seg.beam.catalog_id]
+        f = seg.k_loc @ (seg.T @ u[seg.dofs])
+        n_comp = max(0.0, float(f[0]))
         if bm.id.startswith("post-") and n_comp > 1.0:
-            i_min = min(prof.ix_mm4, prof.iy_mm4)
-            p_cr = (math.pi**2 * prof.e_mpa * i_min) / ((1.2 * L) ** 2)
+            p_cr = math.pi**2 * prof.e_mpa * min(prof.ix_mm4, prof.iy_mm4) / (1.2 * bm.length_mm) ** 2
             min_buckling_sf = min(min_buckling_sf, p_cr / n_comp)
-
-        n_axial = max(abs(float(f_loc[0])), abs(float(f_loc[6])))
-        m_y = max(abs(float(f_loc[4])), abs(float(f_loc[10])))
-        m_z = max(abs(float(f_loc[5])), abs(float(f_loc[11])))
-        v_shear = max(
-            math.hypot(float(f_loc[1]), float(f_loc[2])),
-            math.hypot(float(f_loc[7]), float(f_loc[8])),
-        )
-
-        c_z = prof.height_mm / 2.0
-        c_y = prof.width_mm / 2.0
-        sigma = n_axial / prof.area_mm2 + m_y * c_z / prof.ix_mm4 + m_z * c_y / prof.iy_mm4
+        n_axial = max(abs(float(f[0])), abs(float(f[6])))
+        m_y = max(abs(float(f[4])), abs(float(f[10])))
+        m_z = max(abs(float(f[5])), abs(float(f[11])))
+        sigma = n_axial / prof.area_mm2 + m_y * prof.height_mm / 2 / prof.ix_mm4 + m_z * prof.width_mm / 2 / prof.iy_mm4
         util = sigma / prof.yield_mpa
-        beam_utils[bm.id] = round(util, 4)
-        max_stress = max(max_stress, sigma)
-        max_beam_util = max(max_beam_util, util)
-
-        for jid, m_end in (
-            (bm.joint_i_id, math.hypot(float(f_loc[4]), float(f_loc[5]))),
-            (bm.joint_j_id, math.hypot(float(f_loc[10]), float(f_loc[11]))),
-        ):
-            if jid and jid in joints_by_id:
-                jt = joints_by_id[jid]
-                m_cap = jt.max_moment_nmm.min if scenario == "conservative" else jt.max_moment_nmm.nominal
-                v_cap = jt.max_shear_n.min if scenario == "conservative" else jt.max_shear_n.nominal
-                j_util = max(m_end / m_cap, v_shear / v_cap)
-                joint_loads.append(
-                    JointLoadResult(
-                        joint_id=jid,
-                        catalog_id=jt.catalog_id,
-                        node_id=jt.node_id,
-                        moment_nm=round(m_end / 1000.0, 2),
-                        shear_n=round(v_shear, 1),
-                        utilization=round(j_util, 4),
-                    )
-                )
-                if j_util > max_joint_util:
-                    max_joint_util = j_util
-                    worst_joint_id = jid
-
+        beam_utils[bm.id] = max(beam_utils.get(bm.id, 0.0), round(util, 4))
+        max_stress, max_beam_util = max(max_stress, sigma), max(max_beam_util, util)
+        for jid, o in ((seg.joint_i, 0), (seg.joint_j, 6)):
+            if not jid or jid not in joints_by_id:
+                continue
+            jt = joints_by_id[jid]
+            low = scenario == "conservative"
+            m_cap = jt.max_moment_nmm.min if low else jt.max_moment_nmm.nominal
+            v_cap = jt.max_shear_n.min if low else jt.max_shear_n.nominal
+            force = math.sqrt(sum(float(f[o + k]) ** 2 for k in range(3)))
+            moment = f[o + 3:o + 6]
+            # Capacity falls with stiffness off the connector planes.
+            fac = np.maximum((seg.T[:3, :3] ** 2) @ np.array(jt.axis_stiffness_factors), 1e-9)
+            m_util = float(np.sqrt(np.sum((moment / (m_cap * np.minimum(fac, 1.0))) ** 2)))
+            if fac.min() > 0.999:  # legacy joints: bending only
+                m_util = float(math.hypot(moment[1], moment[2])) / m_cap
+            j_util = max(m_util, force / v_cap)
+            joint_loads.append(JointLoadResult(
+                joint_id=jid, catalog_id=jt.catalog_id, node_id=jt.node_id,
+                moment_nm=round(float(np.linalg.norm(moment)) / 1000.0, 2), shear_n=round(force, 1), utilization=round(j_util, 4),
+            ))
+            if j_util > max_joint_util:
+                max_joint_util, worst_joint_id = j_util, jid
     joint_loads.sort(key=lambda j: j.utilization, reverse=True)
 
+    # Load on the worst single screw of each sheet.
+    fast_util = 0.0
+    for sh in fs.sheets:
+        for i, k_one, B in sh.ties:
+            rel = B @ np.array([u[6 * i + sh.axes[0]], u[6 * i + sh.axes[1]], *u[sh.base_dof:sh.base_dof + 3]])
+            fast_util = max(fast_util, k_one * float(np.hypot(*rel)) / FASTENER_SLIP_N)
+
+    n6 = 6 * len(fs.xyz)
+    rz = react[:n6].reshape(-1, 6)[:, 2]
+    rh = react[:n6].reshape(-1, 6)[:, :2].sum(axis=0)
     return (
         LoadCaseResult(
-            id=case_id,
-            name=name,
-            description=description,
-            joint_stiffness_scenario=scenario,
-            max_displacement_mm=round(max_disp, 3),
-            max_displacement_node=max_disp_node,
-            front_beam_sag_mm=round(front_sag, 3),
-            racking_drift_mm=round(racking, 3),
-            max_beam_stress_mpa=round(max_stress, 2),
-            max_beam_utilization=round(max_beam_util, 4),
-            max_joint_utilization=round(max_joint_util, 4),
-            worst_joint_id=worst_joint_id,
-            node_displacements_mm=node_disps,
-            node_rotations_rad=node_rots,
-            beam_utilizations=beam_utils,
+            id=case_id, name=name, description=description, joint_stiffness_scenario=scenario,
+            max_displacement_mm=round(max_disp, 3), max_displacement_node=max_disp_node,
+            front_beam_sag_mm=round(front_sag, 3), roof_beam_sag_mm=round(roof_sag, 3), racking_drift_mm=round(racking, 3),
+            max_beam_stress_mpa=round(max_stress, 2), max_beam_utilization=round(max_beam_util, 4),
+            max_joint_utilization=round(max_joint_util, 4), worst_joint_id=worst_joint_id,
+            panel_fastener_utilization=round(fast_util, 4),
+            max_uplift_n=round(max(0.0, -float(rz.min())), 1), base_shear_n=round(float(np.hypot(*rh)), 1),
+            equilibrium_residual=residual,
+            node_displacements_mm=node_disps, node_rotations_rad=node_rots, beam_utilizations=beam_utils,
             top_joint_loads=joint_loads[:8],
         ),
         min_buckling_sf,
     )
+
+
+# Friction slip of one M6 slot-8 fixing at about 5 Nm; conservative, unmeasured.
+FASTENER_SLIP_N = 450.0
 
 
 def _compute_door_sag(
@@ -640,23 +788,64 @@ def _compute_panel_flex(design: DesignGraph) -> list[PanelFlexResult]:
     return results
 
 
-def _modal_analysis(
-    design: DesignGraph,
-    K: np.ndarray,
-    M: np.ndarray,
-    node_idx: dict[str, int],
-) -> list[ModalMode]:
-    """Solve lowest two 3D vibration modes and return normalized 3D eigenvectors."""
-    fixed = _constrained_dofs(design, node_idx)
-    free = [i for i in range(K.shape[0]) if i not in fixed]
-    K_ff = K[np.ix_(free, free)] + 1e-6 * np.eye(len(free))
-    M_ff = M[np.ix_(free, free)]
-    m_diag = np.diag(M_ff)
-    min_m = max(1e-9, float(np.max(m_diag)) * 1e-6)
-    M_reg = M_ff + np.diag(np.where(m_diag < min_m, min_m, 0.0))
+def plate_large_deflection(
+    q: float, a: float, b: float, t: float, e: float, nu: float
+) -> tuple[float, float, float]:
+    """Simply supported plate with edges free to pull in: one-term von Karman solution.
 
-    n_req = min(6, len(free))
-    evals, evecs = linalg.eigh(K_ff, M_reg, subset_by_index=[0, n_req - 1])
+    Returns centre deflection, peak bending + membrane stress, and total shortening of the
+    short span. Matters once deflection passes about half the thickness, where the linear
+    formula badly overstates sag.
+    """
+    al, be = math.pi / a, math.pi / b
+    d = e * t**3 / (12 * (1 - nu**2))
+    k1 = d * (al**2 + be**2) ** 2
+    k3 = e * t * (al**4 + be**4) / 16
+    rhs = 16 * q / math.pi**2
+    # Depressed cubic with positive coefficients: exactly one real root.
+    p_, q_ = k1 / k3, rhs / k3
+    r = math.sqrt(q_**2 / 4 + p_**3 / 27)
+    # Second cube root via its product, which avoids cancellation for stiff plates.
+    c1 = (q_ / 2 + r) ** (1 / 3)
+    w = c1 - p_ / (3 * c1)
+    s_bend = e * t / (2 * (1 - nu**2)) * max(al**2 + nu * be**2, be**2 + nu * al**2) * w
+    s_memb = e * al**2 * w**2 / 8
+    return w, s_bend + s_memb, math.pi**2 * w**2 / (4 * a)
+
+
+def _compute_order_panel_flex(design: DesignGraph, suction_pa: float) -> list[PanelFlexResult]:
+    out: list[PanelFlexResult] = []
+    for pnl in design.panels:
+        if not (pnl.id.startswith(("roof-panel-", "wall-")) or pnl.id.endswith("-glazing")):
+            continue
+        spec = PANELS[pnl.catalog_id]
+        t, a, b = sorted(pnl.size_mm)
+        q_g = spec.density_kg_per_m3 * 9.81e-9 * t if pnl.normal_axis == "z" else 0.0
+        q_live = (150.0 if pnl.normal_axis == "z" else 50.0) / (a * b)
+
+        def solve(q: float) -> tuple[float, float, float]:
+            return plate_large_deflection(q, a, b, t, spec.e_mpa, spec.poisson) if q > 0 else (0.0, 0.0, 0.0)
+
+        g, live = solve(q_g), solve(q_g + q_live)
+        normal, fault = solve(q_g + 4e-4), solve(q_g + suction_pa * 1e-6)
+        stress = max(live[1], fault[1])
+        out.append(PanelFlexResult(
+            panel_id=pnl.id, assembly=pnl.assembly, span_short_mm=round(a, 1), span_long_mm=round(b, 1), thickness_mm=t,
+            gravity_sag_mm=round(g[0], 3), live_load_sag_mm=round(live[0], 3), vacuum_400pa_sag_mm=round(normal[0], 3),
+            fault_pressure_pa=round(suction_pa, 1), edge_pull_in_mm=round(fault[2], 3),
+            max_stress_mpa=round(stress, 2), utilization=round(stress / spec.allowable_stress_mpa, 4),
+        ))
+    return out
+
+
+def _modal_analysis(design: DesignGraph, fs: FrameSystem) -> list[ModalMode]:
+    """Solve lowest two 3D vibration modes and return normalized 3D eigenvectors."""
+    free, node_idx = fs.free, fs.node_idx
+    K_ff = sparse.csc_matrix(fs.K[np.ix_(free, free)])
+    M_ff = sparse.csc_matrix(fs.M[np.ix_(free, free)])
+    evals, evecs = eigsh(K_ff, k=6, M=M_ff, sigma=0.0, which="LM", v0=np.ones(len(free)))
+    order = np.argsort(evals)
+    evals, evecs = evals[order], evecs[:, order]
 
     modes: list[ModalMode] = []
     for k in range(len(evals)):
@@ -664,7 +853,7 @@ def _modal_analysis(
         if ev <= 1e-3:
             continue
         freq = math.sqrt(ev) / (2.0 * math.pi)
-        full_v = np.zeros(K.shape[0], dtype=float)
+        full_v = np.zeros(fs.K.shape[0], dtype=float)
         full_v[free] = evecs[:, k]
 
         # Extract translational mode shape normalized to max nodal displacement = 1.0
@@ -707,116 +896,82 @@ def _modal_analysis(
     return modes
 
 
-def run_fea(design: DesignGraph) -> FeaReport:
+def run_fea(design: DesignGraph, suction_pa: float = 400.0) -> FeaReport:
     """Run full 3D structural FEA, sensitivity sweeps, door sag, plate bending & modal analysis."""
     t0 = time.perf_counter()
 
-    K_cons, M_cons, node_idx, cache_cons = _assemble_frame_system(design, "conservative")
-    K_nom, _M_nom, _, cache_nom = _assemble_frame_system(design, "nominal")
-    K_stiff, _, _, cache_stiff = _assemble_frame_system(design, "stiff")
+    fs_cons = _assemble_frame_system(design, "conservative")
+    fs_nom = _assemble_frame_system(design, "nominal")
+    fs_stiff = _assemble_frame_system(design, "stiff")
+    node_idx = fs_cons.node_idx
+    F_grav = _gravity_load_vector(design, fs_cons)
 
-    F_grav = _gravity_load_vector(design, node_idx)
-
-    # Roof live load: 200 N vertical at front header midpoint + roof center
+    # 200 N of live load: 120 N leaning on the front header, 80 N on the roof beam.
     F_live = F_grav.copy()
     F_live[6 * node_idx["N_FM_T"] + 2] -= 120.0
-    roof_mid_nodes = [n.id for n in design.nodes if n.tag == "roof-bar-mid"]
-    if roof_mid_nodes:
-        for nid in roof_mid_nodes:
-            F_live[6 * node_idx[nid] + 2] -= 80.0 / len(roof_mid_nodes)
-    else:
-        F_live[6 * node_idx["N_FM_T"] + 2] -= 80.0
+    for i in _roof_mid(design, fs_cons):
+        F_live[6 * i + 2] -= 80.0 / len(_roof_mid(design, fs_cons))
 
-    # Lateral racking load: gravity + 150 N horizontal diagonal push at front-left top corner
+    # Gravity + 150 N horizontal diagonal push at the front-left top corner.
     F_rack = F_grav.copy()
     F_rack[6 * node_idx["N_FL_T"] + 0] += 106.0
     F_rack[6 * node_idx["N_FL_T"] + 1] += 106.0
 
-    # Doors open cantilever load case
     F_doors = F_grav.copy()
-    for d in design.doors:
-        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "sliding-exterior"):
-            continue
-        m_eff = d.leaf_mass_kg + 0.55 * d.secondary_mass_kg
-        arm = d.leaf_width_mm * 0.5
-        moment_nmm = m_eff * 9.81 * arm
-        if d.side == "front-left":
-            F_doors[6 * node_idx["N_FL_T"] + 3] -= moment_nmm
-            F_doors[6 * node_idx["N_FL_T"] + 1] -= moment_nmm / max(300.0, design.variant.dimensions.height_mm)
-        elif d.side == "front-right":
-            F_doors[6 * node_idx["N_FR_T"] + 3] -= moment_nmm
-            F_doors[6 * node_idx["N_FR_T"] + 1] -= moment_nmm / max(300.0, design.variant.dimensions.height_mm)
-        elif d.side == "left-rear":
-            F_doors[6 * node_idx["N_RL_T"] + 4] -= moment_nmm
-            F_doors[6 * node_idx["N_RL_T"] + 0] -= moment_nmm / max(300.0, design.variant.dimensions.height_mm)
-        elif d.side == "back-right":
-            F_doors[6 * node_idx["N_RR_T"] + 3] += moment_nmm
-            F_doors[6 * node_idx["N_RR_T"] + 1] += moment_nmm / max(300.0, design.variant.dimensions.height_mm)
+    _open_door_loads(design, fs_cons, F_doors)
+    F_abuse = F_grav.copy()
+    _open_door_loads(design, fs_cons, F_abuse, {"front-left": 100.0})
 
-    # Door handle abuse: open front-left door + 100 N downward workshop lean on handle
-    F_abuse = F_doors.copy()
-    fl_door = next((d for d in design.doors if d.side == "front-left"), None)
-    if fl_door:
-        abuse_m = 100.0 * (fl_door.leaf_width_mm - 50.0)
-        F_abuse[6 * node_idx["N_FL_T"] + 2] -= 100.0
-        F_abuse[6 * node_idx["N_FL_T"] + 3] -= abuse_m
-        F_abuse[6 * node_idx["N_FL_T"] + 1] -= abuse_m / max(300.0, design.variant.dimensions.height_mm)
-
-    # Vacuum negative pressure (-400 Pa suction across roof area = ~1,100 N distributed downward)
-    dims = design.variant.dimensions
-    vac_roof_total_n = 400.0 * (dims.width_mm * dims.depth_mm / 1e6)
     F_vac = F_grav.copy()
-    top_nodes = [n.id for n in design.nodes if n.xyz_mm[2] > dims.height_mm * 0.8]
-    for nid in top_nodes:
-        F_vac[6 * node_idx[nid] + 2] -= vac_roof_total_n / max(1, len(top_nodes))
+    _suction_loads(design, fs_cons, F_vac, suction_pa)
 
     lc_live_cons, b1 = _solve_load_case(
         "gravity-roof-live-conservative",
         "Gravity + 200 N Roof Live (Conservative Joints)",
         "Dead load of frame/panels/doors + 200 N live load on front header & roof with lower-bound joint stiffness.",
-        design, "conservative", K_cons, node_idx, cache_cons, F_live,
+        design, "conservative", fs_cons, F_live,
     )
     lc_live_nom, b2 = _solve_load_case(
         "gravity-roof-live-nominal",
         "Gravity + 200 N Roof Live (Nominal Joints)",
         "Same gravity + 200 N roof live load with nominal joint stiffness.",
-        design, "nominal", K_nom, node_idx, cache_nom, F_live,
+        design, "nominal", fs_nom, F_live,
     )
     lc_rack_cons, b3 = _solve_load_case(
         "lateral-racking-conservative",
         "150 N Lateral Racking Push (Conservative Joints)",
         "150 N diagonal push at front-left top corner (simulating accidental bump / CNC gantry inertia) with conservative joint & shear stiffness.",
-        design, "conservative", K_cons, node_idx, cache_cons, F_rack,
+        design, "conservative", fs_cons, F_rack,
     )
     lc_rack_nom, b4 = _solve_load_case(
         "lateral-racking-nominal",
         "150 N Lateral Racking Push (Nominal Joints)",
         "Same 150 N diagonal racking push with nominal joint & shear-wall stiffness.",
-        design, "nominal", K_nom, node_idx, cache_nom, F_rack,
+        design, "nominal", fs_nom, F_rack,
     )
     lc_doors_cons, b5 = _solve_load_case(
         "doors-open-cantilever-conservative",
         "All Doors Open 90° Cantilever (Conservative Joints)",
         "Gravity + cantilever bending/lean on corner posts with all hinged doors swung open.",
-        design, "conservative", K_cons, node_idx, cache_cons, F_doors,
+        design, "conservative", fs_cons, F_doors,
     )
     lc_abuse_cons, b6 = _solve_load_case(
         "door-handle-abuse-100n",
         "Open Door Handle Lean +100 N (Conservative Joints)",
         "Abuse test: 100 N downward force applied to open front-left door handle.",
-        design, "conservative", K_cons, node_idx, cache_cons, F_abuse,
+        design, "conservative", fs_cons, F_abuse,
     )
     lc_vac_cons, b7 = _solve_load_case(
         "vacuum-suction-400pa",
-        "Vacuum -400 Pa Negative Pressure (Clogged Inlet)",
-        f"Sustained -400 Pa suction ({vac_roof_total_n:.0f} N downward across roof) if makeup-air inlet partially restricts.",
-        design, "conservative", K_cons, node_idx, cache_cons, F_vac,
+        f"Vacuum -{suction_pa:.0f} Pa Negative Pressure (Blocked Inlet)",
+        f"{suction_pa:.0f} Pa suction pulling every roof, wall and door panel inward (blocked inlet).",
+        design, "conservative", fs_cons, F_vac,
     )
 
     # Extra stiff-bound racking solve for uncertainty sensitivity table
     lc_rack_stiff, _ = _solve_load_case(
         "lateral-racking-stiff-internal",
-        "", "", design, "nominal", K_stiff, node_idx, cache_stiff, F_rack
+        "", "", design, "nominal", fs_stiff, F_rack
     )
 
     load_cases = [
@@ -832,8 +987,12 @@ def run_fea(design: DesignGraph) -> FeaReport:
     door_sag_nom = _compute_door_sag(design, lc_doors_cons, "nominal")
     door_sag_max = _compute_door_sag(design, lc_doors_cons, "max")
 
-    panel_flex = _compute_panel_flex(design)
-    modal_modes = _modal_analysis(design, K_cons, M_cons, node_idx)
+    panel_flex = (
+        _compute_order_panel_flex(design, suction_pa)
+        if design.variant.detail_level == "order"
+        else _compute_panel_flex(design)
+    )
+    modal_modes = _modal_analysis(design, fs_cons)
     f1 = modal_modes[0].freq_hz if len(modal_modes) >= 1 else 0.0
     f2 = modal_modes[1].freq_hz if len(modal_modes) >= 2 else f1
 

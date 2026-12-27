@@ -13,6 +13,7 @@ from typing import Any
 
 import ezdxf as _ezdxf
 
+from .order_detail import panel_axes, panel_holes
 from .schema import ComparisonSummary, DesignGraph, VariantEvaluation, VariantSpec
 
 ezdxf: Any = _ezdxf
@@ -119,6 +120,19 @@ def export_cutlist_csv(ev: VariantEvaluation) -> str:
     return buf.getvalue()
 
 
+def export_fixings_csv(ev: VariantEvaluation) -> str:
+    """Every bracket and screw with its world position (mm)."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["kind", "group", "item", "x_mm", "y_mm", "z_mm", "holds", "into"])
+    for c in ev.design.connectors:
+        w.writerow(["bracket", c.id, c.catalog_id, *c.heel_mm, c.joins_part_ids[0], c.joins_part_ids[1]])
+    for f in ev.design.fixings:
+        for pt in f.points_mm:
+            w.writerow(["screw", f.id, f.fastener_catalog_id, *pt, f.clamps_part_id, " or ".join(f.into_part_ids)])
+    return buf.getvalue()
+
+
 def export_panels_dxf(ev: VariantEvaluation) -> bytes:
     """Export 1:1 millimetre closed DXF outlines + interior CNC cutouts (intake, exhaust, cable) of all panels."""
     doc = ezdxf.new("R2010")
@@ -126,6 +140,7 @@ def export_panels_dxf(ev: VariantEvaluation) -> bytes:
     msp = doc.modelspace()
     doc.layers.add("CUT_OUTLINE", color=1)
     doc.layers.add("CUTOUTS", color=5)
+    doc.layers.add("FIXING_HOLES", color=6)
     doc.layers.add("LABELS", color=3)
 
     cursor_x = 0.0
@@ -169,8 +184,19 @@ def export_panels_dxf(ev: VariantEvaluation) -> bytes:
                     (cx_c - rw / 2.0, cy_c - rh / 2.0),
                 ]
                 msp.add_lwpolyline(rpts, dxfattribs={"layer": "CUTOUTS"})
+        holes = panel_holes(pnl, ev.design.fixings)
+        for hu, hv, _ in holes:
+            msp.add_circle((cursor_x + hu, cursor_y + hv), 3.25, dxfattribs={"layer": "FIXING_HOLES"})
+        up = ""
+        if ev.design.fixings:
+            au, av = panel_axes(pnl)
+            k = "xyz".index(pnl.normal_axis)
+            towards = 1 if (au, av) in ((0, 1), (1, 2), (2, 0)) else -1
+            up = f" | seen from the {'+' if towards > 0 else '-'}{'XYZ'[k]} side"
+            if any("CSK" in f for _, _, f in holes):
+                up += " | countersink the outer face" if not pnl.id.startswith("front-stop") else " | countersink the inner face"
         msp.add_text(
-            f"{pnl.id} ({pnl.catalog_id}) {w:.1f}x{h:.1f}x{t:.1f}mm",
+            f"{pnl.id} ({pnl.catalog_id}) {w:.1f}x{h:.1f}x{t:.1f}mm{up}",
             dxfattribs={"layer": "LABELS", "height": 22.0, "insert": (cursor_x + 20.0, cursor_y + h / 2.0)},
         )
         cursor_x += w + gap
@@ -325,7 +351,12 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
     m = ev.mujoco
     b = ev.bom
     mt = ev.mountability
-    status_banner = "PASSES ALL HARD PHYSICS & GEOMETRY INVARIANTS" if sc.all_hard_passed else "FAILS HARD INVARIANTS — DO NOT FABRICATE AS-IS"
+    status_banner = (
+        "PASSES DIGITAL CHECKS — MEASURE BEFORE ORDERING" if ev.order and ev.order.digital_pass and not ev.order.ready_to_order
+        else "READY TO ORDER" if ev.order and ev.order.ready_to_order
+        else "CONCEPT COMPARISON ONLY — NOT ORDERABLE" if sc.all_hard_passed
+        else "FAILS HARD INVARIANTS — DO NOT FABRICATE AS-IS"
+    )
 
     lines = [
         f"# Workbench V4 Fabrication & Physics Dossier — `{v.id}`",
@@ -368,11 +399,30 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
             f"- **{s.assumption}** → {s.metric}: `{s.low_value}` ({s.low_label}) / `{s.nominal_value}` (nom) / `{s.high_value}` ({s.high_label}) {s.unit} — {flag}"
         )
 
+    order = ev.order
+    if order and order.detail_level == "order":
+        lines.extend(["", "## Order gate", "", f"**{order.summary}**", "", "| Measure | How | Design value | Must be | Measured | Holds up |", "|---|---|---:|---|---:|---|"])
+        for i in order.measurements:
+            band = " and ".join(x for x in (f">= {i.accept_min:g}" if i.accept_min is not None else "", f"<= {i.accept_max:g}" if i.accept_max is not None else "") if x)
+            lines.append(f"| {i.title} | {i.how} | {i.design_value:g} {i.unit} | {band} | {'not measured' if i.measured is None else f'{i.measured:g}'} | {', '.join(i.blocks)} |")
+        lines.extend(["", "Not provable by simulation:", "", *(f"- {x}" for x in order.physical_only)])
+    elif order:
+        lines.extend(["", "## Order gate", "", f"**{order.summary}**"])
+
     lines.extend(["", "## 4. Workshop Assembly Sequence", ""])
     for step in b.assembly_steps:
         lines.append(
             f"{step.step_number}. **{step.title}** (~{step.estimated_minutes} min, {step.people_required} person(s), tools: {', '.join(step.tools)})  \n   {step.details}"
         )
+
+    if order and order.detail_level == "order":
+        lines.extend(["", "## 5. Files in this pack", "",
+                      "- `bom.csv`, `cutlist.csv`: quantities and cut sizes counted from the model.",
+                      "- `panels.dxf`: 1:1 sheet outlines, cutouts and every 6.5 mm screw hole. Labels say which side you are looking at.",
+                      "- `fixings.csv`: position, screw and target part of every fixing and bracket.",
+                      "- `assembly.step`: envelope blocks for layout only, not supplier geometry.",
+                      "- `custom-parts/`: parts to machine or print.", ""])
+        return "\n".join(lines)
 
     lines.extend(
         [
@@ -386,7 +436,6 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
             "  - `intake_acoustic_maze_270x260x68.{step,dxf}` — 3-turn birch plywood acoustic intake labyrinth (cut from 9 mm & 12 mm offcuts, line interior with 15 mm foam).",
             "  - `mdf_spreader_plate_60x30x4.{step,dxf}` — 8× underside load-spreader plates for through-bolting the enclosure to the 20 mm MDF tabletop in compression (or substitute Ø30 mm DIN 9021 fender washers).",
             "- **3D-printed (`custom-parts/printed/`):**",
-            "  - `boom_elbow_clevis_608.{step,stl}` — PETG (or CNC aluminium) dual SKF 608-2RS elbow bearing block for 20×20×2 mm boom tubes.",
             "  - `intake_tpu_gasket_270x110x4.{step,stl}` — TPU 95A right-wall intake flange seal.",
             "  - `intake_g4_filter_cassette.{step,stl}` — PETG inside-serviceable slide-in G4 filter cassette.",
             "  - `exhaust_roof_tpu_gasket_84x4.{step,stl}`, `exhaust_roof_bulkhead_40mm.{step,stl}`, `exhaust_90deg_elbow_nilfisk.{step,stl}` — TPU 95A seal + PETG 40 mm roof exhaust bulkhead & 90° swept elbow.",
@@ -424,8 +473,14 @@ def export_quotation_pack_zip(ev: VariantEvaluation) -> bytes:
         zf.writestr(f"{slug}/assembly.step", export_assembly_step(ev))
         zf.writestr(f"{slug}/fabrication-guide.md", export_fabrication_guide_md(ev))
         zf.writestr(f"{slug}/physics-report.json", ev.model_dump_json(indent=2))
+        if ev.design.fixings:
+            zf.writestr(f"{slug}/fixings.csv", export_fixings_csv(ev))
+        # The two-arm boom is gone, and only VHB lift-off doors use turn-buttons.
+        unused = {"boom_elbow_clevis_608"} | (set() if ev.design.variant.side_access == "lift-off-vhb" else {"turnbutton_standoff_boss"})
         if custom_root.exists():
             for cad_file in sorted(custom_root.rglob("*")):
+                if cad_file.stem in unused:
+                    continue
                 if cad_file.is_file() and cad_file.suffix.lower() in (".step", ".stp", ".stl", ".dxf"):
                     rel = cad_file.relative_to(custom_root).as_posix()
                     zf.write(cad_file, f"{slug}/custom-parts/{rel}")

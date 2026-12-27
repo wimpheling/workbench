@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import Viewport3D from "../components/Viewport3D";
+import OrderGate from "../components/OrderGate";
 import type { VariantEvaluation, VisualPart } from "../types";
 
 export interface PreviewPageProps {
@@ -7,6 +8,8 @@ export interface PreviewPageProps {
   selectedId: string;
   onSelectVariant: (id: string) => void;
   recommendedId: string;
+  busy: boolean;
+  onMeasure: (values: Record<string, number>) => void;
 }
 
 export default function PreviewPage(props: PreviewPageProps) {
@@ -338,6 +341,8 @@ export default function PreviewPage(props: PreviewPageProps) {
 
       {/* Right Control Rail */}
       <div class="panel-stack">
+        <OrderGate evaluation={activeEval()} busy={props.busy} onMeasure={props.onMeasure} />
+
         {/* Variant Selector & Scorecard */}
         <div class="card">
           <div class="card-header">

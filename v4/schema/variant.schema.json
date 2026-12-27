@@ -11,7 +11,7 @@
           "type": "number"
         },
         "depth_mm": {
-          "default": 1649.0,
+          "default": 1749.0,
           "maximum": 2400.0,
           "minimum": 1400.0,
           "title": "Depth Mm",
@@ -185,6 +185,7 @@
       "enum": [
         "one-piece-single-beam",
         "two-panel-hinged",
+        "two-panel-bolted",
         "three-panel-clamped",
         "four-panel-clamped",
         "six-panel-bolted"
@@ -230,6 +231,24 @@
       "default": true,
       "title": "Include Base Gasket",
       "type": "boolean"
+    },
+    "detail_level": {
+      "default": "concept",
+      "description": "concept = comparison-only layout; order = real connector seating, fixings, glazing bite, door stops and track hardware are modelled and gated.",
+      "enum": [
+        "concept",
+        "order"
+      ],
+      "title": "Detail Level",
+      "type": "string"
+    },
+    "measurements": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "Values measured on the real machine, keyed by MeasurementItem id.",
+      "title": "Measurements",
+      "type": "object"
     }
   },
   "required": [

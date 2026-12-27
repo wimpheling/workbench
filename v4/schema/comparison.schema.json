@@ -1,5 +1,80 @@
 {
   "$defs": {
+    "AirflowCase": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "suction_pa": {
+          "title": "Suction Pa",
+          "type": "number"
+        },
+        "flow_m3h": {
+          "title": "Flow M3H",
+          "type": "number"
+        },
+        "inlet_share_pct": {
+          "title": "Inlet Share Pct",
+          "type": "number"
+        },
+        "air_rise_k": {
+          "title": "Air Rise K",
+          "type": "number"
+        },
+        "seam_gap_mm": {
+          "title": "Seam Gap Mm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "suction_pa",
+        "flow_m3h",
+        "inlet_share_pct",
+        "air_rise_k",
+        "seam_gap_mm"
+      ],
+      "title": "AirflowCase",
+      "type": "object"
+    },
+    "AirflowReport": {
+      "description": "Suction, flow and heating from the vacuum/inlet/leakage balance.",
+      "properties": {
+        "cases": {
+          "items": {
+            "$ref": "#/$defs/AirflowCase"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "operating_pa": {
+          "title": "Operating Pa",
+          "type": "number"
+        },
+        "fault_pa": {
+          "title": "Fault Pa",
+          "type": "number"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cases",
+        "operating_pa",
+        "fault_pa"
+      ],
+      "title": "AirflowReport",
+      "type": "object"
+    },
     "AssemblyStep": {
       "description": "Generated workshop assembly/commissioning step for a variant.",
       "properties": {
@@ -277,11 +352,126 @@
       "title": "BomReport",
       "type": "object"
     },
+    "ConnectorSpec": {
+      "description": "One physical bracket/plate, its seat, and exactly which parts it joins.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "catalog_id": {
+          "title": "Catalog Id",
+          "type": "string"
+        },
+        "visual_part_id": {
+          "title": "Visual Part Id",
+          "type": "string"
+        },
+        "joins_part_ids": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Joins Part Ids",
+          "type": "array"
+        },
+        "joint_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Joint Ids",
+          "type": "array"
+        },
+        "plane_normal_axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ],
+          "title": "Plane Normal Axis",
+          "type": "string"
+        },
+        "heel_mm": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Heel Mm",
+          "type": "array"
+        },
+        "leg_dirs": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            }
+          ],
+          "title": "Leg Dirs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "catalog_id",
+        "visual_part_id",
+        "joins_part_ids",
+        "plane_normal_axis",
+        "heel_mm",
+        "leg_dirs"
+      ],
+      "title": "ConnectorSpec",
+      "type": "object"
+    },
     "DesignGraph": {
       "description": "Compiled, deterministic engineering representation of a VariantSpec.",
       "properties": {
         "schema_version": {
-          "default": "4.1.0",
+          "default": "4.2.0",
           "title": "Schema Version",
           "type": "string"
         },
@@ -360,6 +550,45 @@
           ],
           "title": "Center Of Mass Mm",
           "type": "array"
+        },
+        "connectors": {
+          "items": {
+            "$ref": "#/$defs/ConnectorSpec"
+          },
+          "title": "Connectors",
+          "type": "array"
+        },
+        "fixings": {
+          "items": {
+            "$ref": "#/$defs/FixingGroup"
+          },
+          "title": "Fixings",
+          "type": "array"
+        },
+        "glazing": {
+          "items": {
+            "$ref": "#/$defs/GlazingRetention"
+          },
+          "title": "Glazing",
+          "type": "array"
+        },
+        "sliding_tracks": {
+          "items": {
+            "$ref": "#/$defs/SlidingTrackSpec"
+          },
+          "title": "Sliding Tracks",
+          "type": "array"
+        },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachinePlacement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -420,6 +649,46 @@
           "minimum": 0.0,
           "title": "Jam Risk Score",
           "type": "number"
+        },
+        "adverse_peak_force_n": {
+          "default": 0.0,
+          "title": "Adverse Peak Force N",
+          "type": "number"
+        },
+        "vacuum_on_peak_force_n": {
+          "default": 0.0,
+          "title": "Vacuum On Peak Force N",
+          "type": "number"
+        },
+        "roller_load_min_n": {
+          "default": 0.0,
+          "title": "Roller Load Min N",
+          "type": "number"
+        },
+        "roller_load_max_n": {
+          "default": 0.0,
+          "title": "Roller Load Max N",
+          "type": "number"
+        },
+        "guide_lateral_peak_n": {
+          "default": 0.0,
+          "title": "Guide Lateral Peak N",
+          "type": "number"
+        },
+        "bottom_swing_mm": {
+          "default": 0.0,
+          "title": "Bottom Swing Mm",
+          "type": "number"
+        },
+        "stop_impact_peak_n": {
+          "default": 0.0,
+          "title": "Stop Impact Peak N",
+          "type": "number"
+        },
+        "solver_stable": {
+          "default": true,
+          "title": "Solver Stable",
+          "type": "boolean"
         },
         "hinge_peak_reaction_n": {
           "title": "Hinge Peak Reaction N",
@@ -698,7 +967,7 @@
           "type": "number"
         },
         "depth_mm": {
-          "default": 1649.0,
+          "default": 1749.0,
           "maximum": 2400.0,
           "minimum": 1400.0,
           "title": "Depth Mm",
@@ -930,6 +1199,79 @@
       "title": "FeaReport",
       "type": "object"
     },
+    "FixingGroup": {
+      "description": "A set of identical fasteners clamping one part to one or more supports.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "fastener_catalog_id": {
+          "title": "Fastener Catalog Id",
+          "type": "string"
+        },
+        "clamps_part_id": {
+          "title": "Clamps Part Id",
+          "type": "string"
+        },
+        "into_part_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Into Part Ids",
+          "type": "array"
+        },
+        "points_mm": {
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Points Mm",
+          "type": "array"
+        },
+        "max_spacing_mm": {
+          "title": "Max Spacing Mm",
+          "type": "number"
+        },
+        "screw_length_mm": {
+          "default": 0.0,
+          "title": "Screw Length Mm",
+          "type": "number"
+        },
+        "stack_mm": {
+          "default": 0.0,
+          "title": "Stack Mm",
+          "type": "number"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "fastener_catalog_id",
+        "clamps_part_id",
+        "into_part_ids",
+        "points_mm",
+        "max_spacing_mm"
+      ],
+      "title": "FixingGroup",
+      "type": "object"
+    },
     "GeometryClearanceReport": {
       "description": "Geometric clearance, workpiece loading, airflow inlet, and collision screening.",
       "properties": {
@@ -993,6 +1335,34 @@
           "title": "Collision Pairs",
           "type": "array"
         },
+        "swept_collisions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Swept Collisions",
+          "type": "array"
+        },
+        "machine_conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Machine Conflicts",
+          "type": "array"
+        },
+        "seating_issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Seating Issues",
+          "type": "array"
+        },
+        "fixing_issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fixing Issues",
+          "type": "array"
+        },
         "notes": {
           "items": {
             "type": "string"
@@ -1016,6 +1386,85 @@
         "right_wall_no_service_items"
       ],
       "title": "GeometryClearanceReport",
+      "type": "object"
+    },
+    "GlazingRetention": {
+      "description": "Pane engagement in the door-frame slots, worst case over all listed effects.",
+      "properties": {
+        "panel_id": {
+          "title": "Panel Id",
+          "type": "string"
+        },
+        "daylight_mm": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Daylight Mm",
+          "type": "array"
+        },
+        "cut_mm": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Cut Mm",
+          "type": "array"
+        },
+        "slot_depth_mm": {
+          "title": "Slot Depth Mm",
+          "type": "number"
+        },
+        "nominal_bite_mm": {
+          "title": "Nominal Bite Mm",
+          "type": "number"
+        },
+        "thermal_loss_mm": {
+          "title": "Thermal Loss Mm",
+          "type": "number"
+        },
+        "cut_tolerance_loss_mm": {
+          "title": "Cut Tolerance Loss Mm",
+          "type": "number"
+        },
+        "position_loss_mm": {
+          "title": "Position Loss Mm",
+          "type": "number"
+        },
+        "edge_gap_mm": {
+          "title": "Edge Gap Mm",
+          "type": "number"
+        },
+        "thermal_growth_need_mm": {
+          "title": "Thermal Growth Need Mm",
+          "type": "number"
+        }
+      },
+      "required": [
+        "panel_id",
+        "daylight_mm",
+        "cut_mm",
+        "slot_depth_mm",
+        "nominal_bite_mm",
+        "thermal_loss_mm",
+        "cut_tolerance_loss_mm",
+        "position_loss_mm",
+        "edge_gap_mm",
+        "thermal_growth_need_mm"
+      ],
+      "title": "GlazingRetention",
       "type": "object"
     },
     "HoseDynamicTest": {
@@ -1048,6 +1497,21 @@
         },
         "snagged_or_kinked": {
           "title": "Snagged Or Kinked",
+          "type": "boolean"
+        },
+        "min_bend_radius_mm": {
+          "default": 0.0,
+          "title": "Min Bend Radius Mm",
+          "type": "number"
+        },
+        "stiff_hose_drag_n": {
+          "default": 0.0,
+          "title": "Stiff Hose Drag N",
+          "type": "number"
+        },
+        "solver_stable": {
+          "default": true,
+          "title": "Solver Stable",
           "type": "boolean"
         },
         "frames": {
@@ -1119,7 +1583,7 @@
           "type": "array"
         },
         "boom_link_length_mm": {
-          "default": 460.0,
+          "default": 430.0,
           "title": "Boom Link Length Mm",
           "type": "number"
         },
@@ -1137,6 +1601,11 @@
         },
         "suspension_drop_mm": {
           "title": "Suspension Drop Mm",
+          "type": "number"
+        },
+        "hanging_length_mm": {
+          "default": 0.0,
+          "title": "Hanging Length Mm",
           "type": "number"
         },
         "hose_od_mm": {
@@ -1201,7 +1670,8 @@
             "hose",
             "airflow",
             "mounting",
-            "budget"
+            "budget",
+            "solver"
           ],
           "title": "Category",
           "type": "string"
@@ -1218,7 +1688,8 @@
           "enum": [
             "pass",
             "fail",
-            "warn"
+            "warn",
+            "unknown"
           ],
           "title": "Status",
           "type": "string"
@@ -1329,6 +1800,36 @@
             "type": "string"
           },
           "title": "Onsite Ops",
+          "type": "array"
+        },
+        "connector_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Connector Ids",
+          "type": "array"
+        },
+        "axis_stiffness_factors": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "Multiplier on rotational stiffness about global X, Y, Z.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Axis Stiffness Factors",
           "type": "array"
         }
       },
@@ -1441,6 +1942,31 @@
           "title": "Worst Joint Id",
           "type": "string"
         },
+        "roof_beam_sag_mm": {
+          "default": 0.0,
+          "title": "Roof Beam Sag Mm",
+          "type": "number"
+        },
+        "panel_fastener_utilization": {
+          "default": 0.0,
+          "title": "Panel Fastener Utilization",
+          "type": "number"
+        },
+        "max_uplift_n": {
+          "default": 0.0,
+          "title": "Max Uplift N",
+          "type": "number"
+        },
+        "base_shear_n": {
+          "default": 0.0,
+          "title": "Base Shear N",
+          "type": "number"
+        },
+        "equilibrium_residual": {
+          "default": 0.0,
+          "title": "Equilibrium Residual",
+          "type": "number"
+        },
         "node_displacements_mm": {
           "additionalProperties": {
             "maxItems": 3,
@@ -1513,6 +2039,193 @@
         "beam_utilizations"
       ],
       "title": "LoadCaseResult",
+      "type": "object"
+    },
+    "MachinePlacement": {
+      "description": "Machine footprint plus travel overhang inside the enclosure (world mm).",
+      "properties": {
+        "footprint_mm": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Footprint Mm",
+          "type": "array"
+        },
+        "origin_xy_mm": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Origin Xy Mm",
+          "type": "array"
+        },
+        "overhang_front_mm": {
+          "title": "Overhang Front Mm",
+          "type": "number"
+        },
+        "overhang_rear_mm": {
+          "title": "Overhang Rear Mm",
+          "type": "number"
+        },
+        "overhang_left_mm": {
+          "title": "Overhang Left Mm",
+          "type": "number"
+        },
+        "overhang_right_mm": {
+          "title": "Overhang Right Mm",
+          "type": "number"
+        },
+        "table_z_mm": {
+          "title": "Table Z Mm",
+          "type": "number"
+        },
+        "top_z_mm": {
+          "title": "Top Z Mm",
+          "type": "number"
+        },
+        "clearance_front_mm": {
+          "title": "Clearance Front Mm",
+          "type": "number"
+        },
+        "clearance_rear_mm": {
+          "title": "Clearance Rear Mm",
+          "type": "number"
+        },
+        "clearance_left_mm": {
+          "title": "Clearance Left Mm",
+          "type": "number"
+        },
+        "clearance_right_mm": {
+          "title": "Clearance Right Mm",
+          "type": "number"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "verified-spec",
+            "datasheet-estimate",
+            "assumed"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        }
+      },
+      "required": [
+        "footprint_mm",
+        "origin_xy_mm",
+        "overhang_front_mm",
+        "overhang_rear_mm",
+        "overhang_left_mm",
+        "overhang_right_mm",
+        "table_z_mm",
+        "top_z_mm",
+        "clearance_front_mm",
+        "clearance_rear_mm",
+        "clearance_left_mm",
+        "clearance_right_mm"
+      ],
+      "title": "MachinePlacement",
+      "type": "object"
+    },
+    "MeasurementItem": {
+      "description": "A physical value no simulation can supply, with the band the design tolerates.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "how": {
+          "title": "How",
+          "type": "string"
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string"
+        },
+        "design_value": {
+          "title": "Design Value",
+          "type": "number"
+        },
+        "accept_min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accept Min"
+        },
+        "accept_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accept Max"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measured"
+        },
+        "status": {
+          "default": "unknown",
+          "enum": [
+            "pass",
+            "fail",
+            "warn",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "blocks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "how",
+        "unit",
+        "design_value"
+      ],
+      "title": "MeasurementItem",
       "type": "object"
     },
     "ModalMode": {
@@ -1751,6 +2464,60 @@
       "title": "Node3D",
       "type": "object"
     },
+    "OrderReadiness": {
+      "description": "Whether the design may be ordered, and what still stands in the way.",
+      "properties": {
+        "detail_level": {
+          "enum": [
+            "concept",
+            "order"
+          ],
+          "title": "Detail Level",
+          "type": "string"
+        },
+        "digital_pass": {
+          "title": "Digital Pass",
+          "type": "boolean"
+        },
+        "ready_to_order": {
+          "title": "Ready To Order",
+          "type": "boolean"
+        },
+        "failed_checks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Failed Checks",
+          "type": "array"
+        },
+        "measurements": {
+          "items": {
+            "$ref": "#/$defs/MeasurementItem"
+          },
+          "title": "Measurements",
+          "type": "array"
+        },
+        "physical_only": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Physical Only",
+          "type": "array"
+        },
+        "summary": {
+          "default": "",
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "detail_level",
+        "digital_pass",
+        "ready_to_order"
+      ],
+      "title": "OrderReadiness",
+      "type": "object"
+    },
     "PanelElement": {
       "description": "2D plate/panel (wall, roof, door glazing) in world mm.",
       "properties": {
@@ -1902,6 +2669,16 @@
         "vacuum_400pa_sag_mm": {
           "default": 0.0,
           "title": "Vacuum 400Pa Sag Mm",
+          "type": "number"
+        },
+        "fault_pressure_pa": {
+          "default": 400.0,
+          "title": "Fault Pressure Pa",
+          "type": "number"
+        },
+        "edge_pull_in_mm": {
+          "default": 0.0,
+          "title": "Edge Pull In Mm",
           "type": "number"
         },
         "max_stress_mpa": {
@@ -2109,6 +2886,105 @@
       "title": "ScoreCard",
       "type": "object"
     },
+    "SlidingTrackSpec": {
+      "description": "Top-hung track geometry for one exterior sliding door.",
+      "properties": {
+        "door_id": {
+          "title": "Door Id",
+          "type": "string"
+        },
+        "product_code": {
+          "title": "Product Code",
+          "type": "string"
+        },
+        "rated_door_kg": {
+          "title": "Rated Door Kg",
+          "type": "number"
+        },
+        "stock_length_mm": {
+          "title": "Stock Length Mm",
+          "type": "number"
+        },
+        "cut_length_mm": {
+          "title": "Cut Length Mm",
+          "type": "number"
+        },
+        "fixing_spacing_mm": {
+          "title": "Fixing Spacing Mm",
+          "type": "number"
+        },
+        "roller_spacing_mm": {
+          "title": "Roller Spacing Mm",
+          "type": "number"
+        },
+        "travel_mm": {
+          "title": "Travel Mm",
+          "type": "number"
+        },
+        "required_travel_mm": {
+          "title": "Required Travel Mm",
+          "type": "number"
+        },
+        "wall_to_track_centre_mm": {
+          "title": "Wall To Track Centre Mm",
+          "type": "number"
+        },
+        "door_to_wall_gap_mm": {
+          "title": "Door To Wall Gap Mm",
+          "type": "number"
+        },
+        "top_overlap_mm": {
+          "title": "Top Overlap Mm",
+          "type": "number"
+        },
+        "bottom_overlap_mm": {
+          "title": "Bottom Overlap Mm",
+          "type": "number"
+        },
+        "side_overlap_mm": {
+          "title": "Side Overlap Mm",
+          "type": "number"
+        },
+        "guide_engagement_mm": {
+          "title": "Guide Engagement Mm",
+          "type": "number"
+        },
+        "handle_below_track_mm": {
+          "title": "Handle Below Track Mm",
+          "type": "number"
+        },
+        "handle_out_of_plane_mm": {
+          "title": "Handle Out Of Plane Mm",
+          "type": "number"
+        },
+        "seal_length_m": {
+          "title": "Seal Length M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "door_id",
+        "product_code",
+        "rated_door_kg",
+        "stock_length_mm",
+        "cut_length_mm",
+        "fixing_spacing_mm",
+        "roller_spacing_mm",
+        "travel_mm",
+        "required_travel_mm",
+        "wall_to_track_centre_mm",
+        "door_to_wall_gap_mm",
+        "top_overlap_mm",
+        "bottom_overlap_mm",
+        "side_overlap_mm",
+        "guide_engagement_mm",
+        "handle_below_track_mm",
+        "handle_out_of_plane_mm",
+        "seal_length_m"
+      ],
+      "title": "SlidingTrackSpec",
+      "type": "object"
+    },
     "StabilityTest": {
       "description": "MuJoCo whole-enclosure stability, bump, and CNC E-stop impulse test.",
       "properties": {
@@ -2241,6 +3117,28 @@
         },
         "scorecard": {
           "$ref": "#/$defs/ScoreCard"
+        },
+        "airflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AirflowReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderReadiness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2324,6 +3222,7 @@
           "enum": [
             "one-piece-single-beam",
             "two-panel-hinged",
+            "two-panel-bolted",
             "three-panel-clamped",
             "four-panel-clamped",
             "six-panel-bolted"
@@ -2369,6 +3268,24 @@
           "default": true,
           "title": "Include Base Gasket",
           "type": "boolean"
+        },
+        "detail_level": {
+          "default": "concept",
+          "description": "concept = comparison-only layout; order = real connector seating, fixings, glazing bite, door stops and track hardware are modelled and gated.",
+          "enum": [
+            "concept",
+            "order"
+          ],
+          "title": "Detail Level",
+          "type": "string"
+        },
+        "measurements": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Values measured on the real machine, keyed by MeasurementItem id.",
+          "title": "Measurements",
+          "type": "object"
         }
       },
       "required": [

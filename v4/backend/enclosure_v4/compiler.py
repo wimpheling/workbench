@@ -15,6 +15,8 @@ import hashlib
 import math
 
 from .catalog import HINGES, JOINTS, PANELS, PROFILES
+from .geometry_checks import audit
+from .order_detail import OrderDetail, build_order_detail
 from .schema import (
     BeamMember,
     DesignGraph,
@@ -45,20 +47,20 @@ def _profile_selection(variant: VariantSpec) -> tuple[str, str, str, str, float]
     if variant.frame_profile == "3060-full":
         roof_code = (
             "AST06006008"
-            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged")
+            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "two-panel-bolted")
             else "AST03006006"
         )
         return ("AST03006006", "AST03006006", "AST03006006", roof_code, 30.0)
     if variant.frame_profile == "3060-headers":
         roof_code = (
             "AST06006008"
-            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged")
+            if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "two-panel-bolted")
             else ("AST03006006" if variant.roof_style == "six-panel-bolted" else "AST03003004")
         )
         return ("AST03003004", "AST03006006", "AST03003004", roof_code, 30.0)
     roof_code = (
         "AST03006006"
-        if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "six-panel-bolted")
+        if variant.roof_style in ("one-piece-single-beam", "two-panel-hinged", "two-panel-bolted", "six-panel-bolted")
         else "AST03003004"
     )
     return ("AST03003004", "AST03003004", "AST03003004", roof_code, 30.0)
@@ -106,6 +108,13 @@ def _scale_range(r: RangeValue, factor: float) -> RangeValue:
     )
 
 
+def _physical_part(beam_id: str) -> str:
+    """Map an FEA beam segment onto the continuous bar it belongs to."""
+    if beam_id.startswith(("rail-", "roof-bar-")):
+        return "-".join(beam_id.split("-")[:3])
+    return beam_id
+
+
 def _classify_assembly_step(vp: VisualPart) -> int:
     """Deterministically assign every VisualPart to workshop assembly step 1..7."""
     pid = vp.id
@@ -116,7 +125,7 @@ def _classify_assembly_step(vp: VisualPart) -> int:
         return 7
 
     # Step 5: Doors, tracks, articulated hinges, handles & latches
-    if asm in ("front-left", "front-right", "left-rear", "back-right"):
+    if asm in ("front-left", "front-right", "left-rear", "back-right", "front-stops"):
         return 5
 
     # Step 4: Rear electrical, E-STOP cradle & Ø50 mm TPU cable grommet
@@ -124,14 +133,14 @@ def _classify_assembly_step(vp: VisualPart) -> int:
         return 4
 
     # Step 3: Fixed shear walls & right-wall CNC acoustic intake maze / G4 filter
-    if pid.startswith(("wall-", "airflow-")) or asm == "walls":
+    if pid.startswith(("wall-", "trim-", "airflow-")) or asm == "walls":
         return 3
 
     # Step 1: Base perimeter frame rails, bottom corner joinery, EPDM base seal & 20 mm MDF tabletop anchors
     if (
         (pid.startswith("rail-") and pid.endswith("-bot"))
         or pid.startswith(("hw-bot-corner-", "hw-table-anchor-", "hw-table-spreader-", "seal-base-epdm-"))
-        or (pid.startswith("hw-cjp-") and pid.endswith("-b"))
+        or (pid.startswith(("hw-cjp-", "hw-face-", "hw-back-")) and pid.endswith("-b"))
     ):
         return 1
 
@@ -140,7 +149,7 @@ def _classify_assembly_step(vp: VisualPart) -> int:
         pid.startswith(("post-", "roof-bar-", "roof-centre-"))
         or (pid.startswith("rail-") and pid.endswith("-top"))
         or pid.startswith(("hw-post-", "hw-midpost-", "hw-roofbar-", "hw-top-corner-"))
-        or (pid.startswith("hw-cjp-") and pid.endswith("-t"))
+        or (pid.startswith(("hw-cjp-", "hw-face-", "hw-back-")) and pid.endswith("-t"))
     ):
         return 2
 
@@ -1213,7 +1222,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         nx, ny = 2, 2
     elif variant.roof_style == "three-panel-clamped":
         nx, ny = 1, 3
-    elif variant.roof_style == "two-panel-hinged":
+    elif variant.roof_style in ("two-panel-hinged", "two-panel-bolted"):
         nx, ny = 1, 2
     else:  # one-piece-single-beam: one solid roof panel over a single stout upright 30x60 centre beam
         nx, ny = 1, 1
@@ -2408,24 +2417,35 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     # ------------------------------------------------------------------
     # 5. Machine, Hose Support Hardware & Hose Route Spec (PR #23)
     # ------------------------------------------------------------------
-    visual_parts.append(
-        VisualPart(
-            id="ref-shapeoko-machine",
-            name="Shapeoko 5 Pro 4×4 provisional machine envelope",
-            category="reference",
-            assembly="references",
-            center_mm=(W / 2.0, D / 2.0, dims.machine_obstacle_height_mm / 2.0),
-            size_mm=(dims.machine_width_mm, dims.machine_depth_mm, dims.machine_obstacle_height_mm),
-            color="#475569",
-            opacity=0.18,
-            motion_group="reference",
-            provenance="assumed",
+    detail: OrderDetail | None = None
+    obstacle_top_z = dims.machine_obstacle_height_mm
+    if variant.detail_level == "order":
+        detail = build_order_detail(
+            dims, y_left_mid, x_back_mid, visual_parts, panels, joints,
+            {k: v.xyz_mm for k, v in nodes.items()}, {b.id: _physical_part(b.id) for b in beams},
         )
-    )
+        visual_parts, panels, joints, doors = detail.parts, detail.panels, detail.joints, detail.doors
+        assert detail.machine is not None
+        obstacle_top_z = detail.machine.top_z_mm
+    else:
+        visual_parts.append(
+            VisualPart(
+                id="ref-shapeoko-machine",
+                name="Shapeoko 5 Pro 4×4 provisional machine envelope",
+                category="reference",
+                assembly="references",
+                center_mm=(W / 2.0, D / 2.0, dims.machine_obstacle_height_mm / 2.0),
+                size_mm=(dims.machine_width_mm, dims.machine_depth_mm, dims.machine_obstacle_height_mm),
+                color="#475569",
+                opacity=0.18,
+                motion_group="reference",
+                provenance="assumed",
+            )
+        )
 
     roof_beam_h = PROFILES[roof_beam_code].width_mm if roof_roll == 90.0 else PROFILES[roof_beam_code].height_mm
     roof_underside = z_frame_top_outer - roof_beam_h
-    available_headroom = roof_underside - dims.machine_obstacle_height_mm
+    available_headroom = roof_underside - obstacle_top_z
 
     if variant.hose_system == "straight-placeholder":
         susp_drop = 0.0
@@ -2440,7 +2460,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         req_loop = 2.0 * dims.hose_min_bend_radius_mm + dims.hose_od_mm + susp_drop + 30.0
         est_len = 3300.0
 
-    # Mount the 2-link boom swivel directly onto the underside T-slots of the stout central roof beam
+    # Mount the hose-arm swivel directly onto the underside T-slots of the stout central roof beam
     # (zero roof plywood bending!) while keeping the hose bulkhead hole cleanly beside the beam in the
     # open roof panel bay (passes HOS-03 >= 20 mm edge-to-edge beam clearance).
     has_mid_beam = any(abs(ry - D / 2.0) < 80.0 for ry in roof_ys)
@@ -2448,7 +2468,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     if has_mid_beam:
         beam_pivot_y = roof_ys[0]
         boom_pivot = (W * 0.50, beam_pivot_y)
-        boom_link_len = 460.0
+        boom_link_len = 430.0
         # Keep >= 48 mm edge-to-edge bulkhead clearance whether central beam is 30 mm or 60 mm wide
         bulkhead_offset_y = roof_bar_y_w / 2.0 + 80.0
         roof_entry = (
@@ -2461,7 +2481,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         # hose bulkhead sits cleanly in the middle open bay (Y = 0.5*D).
         beam_pivot_y = roof_ys[-1]
         boom_pivot = (W * 0.50, beam_pivot_y)
-        boom_link_len = 520.0
+        boom_link_len = 430.0
         roof_entry = (
             (W * 0.25, D * 0.50)
             if (has_centre_divider or variant.hose_system == "straight-placeholder")
@@ -2493,9 +2513,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         boom_pivot_xy_mm=(round(boom_pivot[0], 1), round(boom_pivot[1], 1)),
         boom_link_length_mm=boom_link_len,
         roof_underside_z_mm=roof_underside,
-        obstacle_top_z_mm=dims.machine_obstacle_height_mm,
+        obstacle_top_z_mm=obstacle_top_z,
         available_headroom_mm=round(available_headroom, 1),
         suspension_drop_mm=susp_drop,
+        hanging_length_mm=850.0,
         hose_od_mm=dims.hose_od_mm,
         min_bend_radius_mm=dims.hose_min_bend_radius_mm,
         required_loop_height_mm=round(req_loop, 1),
@@ -2516,7 +2537,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 size_mm=(160.0, 160.0, 5.0),
                 color="#cbd5e1",
                 motion_group="hose",
-                catalog_id="HOSE-BOOM-KIT",
+                catalog_id="HOSE-ARM-KIT",
                 step_mesh_id="BOOM_ADAPTER_PLATE",
                 step_source_file="v4/assets/custom/cnc/boom_adapter_plate_160x160x5.step",
                 mass_kg=0.35,
@@ -2534,7 +2555,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                 size_mm=(155.0, 155.0, 11.0),
                 color="#64748b",
                 motion_group="hose",
-                catalog_id="HOSE-BOOM-KIT",
+                catalog_id="HOSE-ARM-KIT",
                 mass_kg=0.72,
                 provenance="datasheet-estimate",
                 explode_dir=(0.0, 0.0, 130.0),
@@ -2619,7 +2640,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         )
     )
 
-    # Stationary overhead rails for XY trolley (the moving boom arm & moving X-bridge animate live with the hose!)
+    # Stationary overhead rails for XY trolley (the moving hose arm & moving X-bridge animate live with the hose!)
     if variant.hose_system == "xy-trolley":
         for rx_id, rx_pos in (("left", 140.0), ("right", W - 140.0)):
             visual_parts.append(
@@ -2662,7 +2683,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         clearance_notes.append("Centre mullion must be unclipped for full 1219 mm sheet loading.")
 
     # Exact 3D AABB static part-interference audit (excludes translucent reference envelopes)
-    phys_parts = [vp for vp in visual_parts if vp.category != "reference"]
+    phys_parts = [vp for vp in visual_parts if vp.category != "reference"] if detail is None else []
     collision_pairs: list[str] = []
     for i in range(len(phys_parts)):
         a = phys_parts[i]
@@ -2737,14 +2758,14 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     else:
         com = (W / 2.0, D / 2.0, H / 2.0)
 
-    rev = hashlib.sha256(variant.model_dump_json().encode()).hexdigest()[:12]
+    rev = hashlib.sha256(variant.model_dump_json(exclude={"measurements"}).encode()).hexdigest()[:12]
 
     visual_parts = [
         vp.model_copy(update={"assembly_step": _classify_assembly_step(vp)})
         for vp in visual_parts
     ]
 
-    return DesignGraph(
+    design = DesignGraph(
         revision=rev,
         variant=variant,
         nodes=list(nodes.values()),
@@ -2757,4 +2778,21 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         clearance=clearance,
         total_mass_kg=round(total_mass, 2),
         center_of_mass_mm=com,
+        connectors=detail.connectors if detail else [],
+        fixings=detail.fixings if detail else [],
+        glazing=detail.glazing if detail else [],
+        sliding_tracks=detail.tracks if detail else [],
+        machine=detail.machine if detail else None,
     )
+    if detail is None:
+        return design
+    res = audit(design)
+    return design.model_copy(update={"clearance": clearance.model_copy(update={
+        "collision_pair_count": len(res.static_collisions) + len(res.swept_collisions),
+        "collision_pairs": (res.static_collisions + res.swept_collisions)[:20],
+        "swept_door_collision_free": not res.swept_collisions,
+        "swept_collisions": res.swept_collisions[:20],
+        "machine_conflicts": res.machine_conflicts,
+        "seating_issues": res.unseated,
+        "fixing_issues": res.unfixed + res.unsupported,
+    })})

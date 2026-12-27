@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Provenance = Literal["verified-spec", "datasheet-estimate", "assumed"]
 Severity = Literal["hard", "advisory"]
-CheckStatus = Literal["pass", "fail", "warn"]
+CheckStatus = Literal["pass", "fail", "warn", "unknown"]
+DetailLevel = Literal["concept", "order"]
 
 FrameProfileChoice = Literal["3030", "3060-headers", "3060-full", "4040"]
 JoineryChoice = Literal["cbr-brackets", "cbr-plus-gussets", "heavy-gussets-and-shear"]
@@ -29,6 +30,7 @@ SideAccessChoice = Literal[
 RoofStyleChoice = Literal[
     "one-piece-single-beam",
     "two-panel-hinged",
+    "two-panel-bolted",
     "three-panel-clamped",
     "four-panel-clamped",
     "six-panel-bolted",
@@ -63,7 +65,7 @@ class EnclosureDimensions(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     width_mm: float = Field(default=1674.0, ge=1400.0, le=2400.0)
-    depth_mm: float = Field(default=1649.0, ge=1400.0, le=2400.0)
+    depth_mm: float = Field(default=1749.0, ge=1400.0, le=2400.0)
     height_mm: float = Field(default=1080.0, ge=700.0, le=1500.0)
     back_opening_width_mm: float = Field(default=750.0, ge=600.0, le=900.0)
     machine_width_mm: float = Field(default=1600.0, ge=1000.0, le=2200.0)
@@ -118,6 +120,35 @@ class VariantSpec(BaseModel):
     hinge_class: HingeClassChoice = "metal-heavy-duty"
     include_shear_walls: bool = True
     include_base_gasket: bool = True
+    detail_level: DetailLevel = Field(
+        default="concept",
+        description=(
+            "concept = comparison-only layout; order = real connector seating, fixings, glazing "
+            "bite, door stops and track hardware are modelled and gated."
+        ),
+    )
+
+    measurements: dict[str, float] = Field(
+        default_factory=dict,
+        description="Values measured on the real machine, keyed by MeasurementItem id.",
+    )
+
+    @model_validator(mode="after")
+    def _order_detail_scope(self) -> VariantSpec:
+        if self.detail_level == "order" and (
+            self.frame_profile != "3060-full"
+            or self.side_access != "sliding-exterior"
+            or self.front_doors != "polycarb-5mm-inset"
+            or self.roof_style != "two-panel-bolted"
+            or self.wall_material != "plywood-9mm"
+            or self.hinge_class != "metal-heavy-duty"
+            or self.hose_system != "overhead-boom"
+        ):
+            raise ValueError(
+                "Order-level detail only exists for the 3060-full / sliding-exterior / "
+                "polycarb-5mm / two-panel-bolted / plywood-9mm / metal-hinge / boom design"
+            )
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -195,6 +226,104 @@ class JointConnection(BaseModel):
     max_shear_n: RangeValue
     fastener_count: int
     onsite_ops: list[str] = Field(default_factory=list)
+    connector_ids: list[str] = Field(default_factory=list)
+    axis_stiffness_factors: tuple[float, float, float] = Field(
+        default=(1.0, 1.0, 1.0),
+        description="Multiplier on rotational stiffness about global X, Y, Z.",
+    )
+
+
+class ConnectorSpec(BaseModel):
+    """One physical bracket/plate, its seat, and exactly which parts it joins."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    catalog_id: str
+    visual_part_id: str
+    joins_part_ids: tuple[str, str]
+    joint_ids: list[str] = Field(default_factory=list)
+    plane_normal_axis: Literal["x", "y", "z"]
+    heel_mm: tuple[float, float, float]
+    leg_dirs: tuple[tuple[int, int, int], tuple[int, int, int]]
+
+
+class FixingGroup(BaseModel):
+    """A set of identical fasteners clamping one part to one or more supports."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    fastener_catalog_id: str
+    clamps_part_id: str
+    into_part_ids: list[str]
+    points_mm: list[tuple[float, float, float]]
+    max_spacing_mm: float
+    screw_length_mm: float = 0.0
+    stack_mm: float = 0.0
+    note: str = ""
+
+
+class GlazingRetention(BaseModel):
+    """Pane engagement in the door-frame slots, worst case over all listed effects."""
+
+    model_config = ConfigDict(frozen=True)
+
+    panel_id: str
+    daylight_mm: tuple[float, float]
+    cut_mm: tuple[float, float]
+    slot_depth_mm: float
+    nominal_bite_mm: float
+    thermal_loss_mm: float
+    cut_tolerance_loss_mm: float
+    position_loss_mm: float
+    edge_gap_mm: float
+    thermal_growth_need_mm: float
+
+
+class SlidingTrackSpec(BaseModel):
+    """Top-hung track geometry for one exterior sliding door."""
+
+    model_config = ConfigDict(frozen=True)
+
+    door_id: str
+    product_code: str
+    rated_door_kg: float
+    stock_length_mm: float
+    cut_length_mm: float
+    fixing_spacing_mm: float
+    roller_spacing_mm: float
+    travel_mm: float
+    required_travel_mm: float
+    wall_to_track_centre_mm: float
+    door_to_wall_gap_mm: float
+    top_overlap_mm: float
+    bottom_overlap_mm: float
+    side_overlap_mm: float
+    guide_engagement_mm: float
+    handle_below_track_mm: float
+    handle_out_of_plane_mm: float
+    seal_length_m: float
+
+
+class MachinePlacement(BaseModel):
+    """Machine footprint plus travel overhang inside the enclosure (world mm)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    footprint_mm: tuple[float, float]
+    origin_xy_mm: tuple[float, float]
+    overhang_front_mm: float
+    overhang_rear_mm: float
+    overhang_left_mm: float
+    overhang_right_mm: float
+    table_z_mm: float
+    top_z_mm: float
+    clearance_front_mm: float
+    clearance_rear_mm: float
+    clearance_left_mm: float
+    clearance_right_mm: float
+    provenance: Provenance = "assumed"
 
 
 class DoorMechanism(BaseModel):
@@ -270,11 +399,12 @@ class HoseRouteSpec(BaseModel):
     system: HoseSystemChoice
     roof_entry_xy_mm: tuple[float, float]
     boom_pivot_xy_mm: tuple[float, float] = (0.0, 0.0)
-    boom_link_length_mm: float = 460.0
+    boom_link_length_mm: float = 430.0
     roof_underside_z_mm: float
     obstacle_top_z_mm: float
     available_headroom_mm: float
     suspension_drop_mm: float
+    hanging_length_mm: float = 0.0
     hose_od_mm: float
     min_bend_radius_mm: float
     required_loop_height_mm: float
@@ -303,6 +433,10 @@ class GeometryClearanceReport(BaseModel):
     right_wall_no_service_items: bool
     collision_pair_count: int = 0
     collision_pairs: list[str] = Field(default_factory=list)
+    swept_collisions: list[str] = Field(default_factory=list)
+    machine_conflicts: list[str] = Field(default_factory=list)
+    seating_issues: list[str] = Field(default_factory=list)
+    fixing_issues: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
 
@@ -311,7 +445,7 @@ class DesignGraph(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    schema_version: str = "4.1.0"
+    schema_version: str = "4.2.0"
     revision: str
     variant: VariantSpec
     nodes: list[Node3D]
@@ -324,6 +458,11 @@ class DesignGraph(BaseModel):
     clearance: GeometryClearanceReport
     total_mass_kg: float
     center_of_mass_mm: tuple[float, float, float]
+    connectors: list[ConnectorSpec] = Field(default_factory=list)
+    fixings: list[FixingGroup] = Field(default_factory=list)
+    glazing: list[GlazingRetention] = Field(default_factory=list)
+    sliding_tracks: list[SlidingTrackSpec] = Field(default_factory=list)
+    machine: MachinePlacement | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +500,11 @@ class LoadCaseResult(BaseModel):
     max_beam_utilization: float
     max_joint_utilization: float
     worst_joint_id: str
+    roof_beam_sag_mm: float = 0.0
+    panel_fastener_utilization: float = 0.0
+    max_uplift_n: float = 0.0
+    base_shear_n: float = 0.0
+    equilibrium_residual: float = 0.0
     node_displacements_mm: dict[str, tuple[float, float, float]]
     node_rotations_rad: dict[str, tuple[float, float, float]] = Field(default_factory=dict)
     beam_utilizations: dict[str, float]
@@ -405,6 +549,8 @@ class PanelFlexResult(BaseModel):
     gravity_sag_mm: float
     live_load_sag_mm: float
     vacuum_400pa_sag_mm: float = 0.0
+    fault_pressure_pa: float = 400.0
+    edge_pull_in_mm: float = 0.0
     max_stress_mpa: float
     utilization: float
 
@@ -482,6 +628,14 @@ class DoorDynamicTest(BaseModel):
     misaligned_2mm_peak_force_n: float = 0.0
     jammed: bool
     jam_risk_score: float = Field(ge=0.0, le=1.0)
+    adverse_peak_force_n: float = 0.0
+    vacuum_on_peak_force_n: float = 0.0
+    roller_load_min_n: float = 0.0
+    roller_load_max_n: float = 0.0
+    guide_lateral_peak_n: float = 0.0
+    bottom_swing_mm: float = 0.0
+    stop_impact_peak_n: float = 0.0
+    solver_stable: bool = True
     hinge_peak_reaction_n: float
     angle_trace_deg: list[float] = Field(default_factory=list)
     force_trace_n: list[float] = Field(default_factory=list)
@@ -499,6 +653,9 @@ class HoseDynamicTest(BaseModel):
     peak_carriage_drag_n: float
     max_hose_bend_angle_deg: float
     snagged_or_kinked: bool
+    min_bend_radius_mm: float = 0.0
+    stiff_hose_drag_n: float = 0.0
+    solver_stable: bool = True
     frames: list[PhysicsFrame] = Field(default_factory=list)
     note: str = ""
 
@@ -540,7 +697,7 @@ class InvariantResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: str
-    category: Literal["structure", "dynamics", "geometry", "hose", "airflow", "mounting", "budget"]
+    category: Literal["structure", "dynamics", "geometry", "hose", "airflow", "mounting", "budget", "solver"]
     severity: Severity
     status: CheckStatus
     title: str
@@ -636,6 +793,60 @@ class ScoreCard(BaseModel):
     all_hard_passed: bool
 
 
+class AirflowCase(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    suction_pa: float
+    flow_m3h: float
+    inlet_share_pct: float
+    air_rise_k: float
+    seam_gap_mm: float
+
+
+class AirflowReport(BaseModel):
+    """Suction, flow and heating from the vacuum/inlet/leakage balance."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cases: list[AirflowCase]
+    operating_pa: float
+    fault_pa: float
+    note: str = ""
+
+
+class MeasurementItem(BaseModel):
+    """A physical value no simulation can supply, with the band the design tolerates."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str
+    how: str
+    unit: str
+    design_value: float
+    accept_min: float | None = None
+    accept_max: float | None = None
+    measured: float | None = None
+    status: CheckStatus = "unknown"
+    blocks: list[str] = Field(default_factory=list)
+
+
+class OrderReadiness(BaseModel):
+    """Whether the design may be ordered, and what still stands in the way."""
+
+    model_config = ConfigDict(frozen=True)
+
+    detail_level: DetailLevel
+    digital_pass: bool
+    ready_to_order: bool
+    failed_checks: list[str] = Field(default_factory=list)
+    measurements: list[MeasurementItem] = Field(default_factory=list)
+    physical_only: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
 class VariantEvaluation(BaseModel):
     """Complete evaluation package for a single variant."""
 
@@ -648,6 +859,8 @@ class VariantEvaluation(BaseModel):
     mountability: MountabilityReport
     invariants: list[InvariantResult]
     scorecard: ScoreCard
+    airflow: AirflowReport | None = None
+    order: OrderReadiness | None = None
 
 
 class AblationImpact(BaseModel):

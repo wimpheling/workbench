@@ -1,5 +1,5 @@
 export type Provenance = "verified-spec" | "datasheet-estimate" | "assumed";
-export type CheckStatus = "pass" | "fail" | "warn";
+export type CheckStatus = "pass" | "fail" | "warn" | "unknown";
 
 export interface RangeValue {
   min: number;
@@ -45,6 +45,7 @@ export interface VariantSpec {
   roof_style:
     | "one-piece-single-beam"
     | "two-panel-hinged"
+    | "two-panel-bolted"
     | "three-panel-clamped"
     | "four-panel-clamped"
     | "six-panel-bolted";
@@ -53,6 +54,8 @@ export interface VariantSpec {
   hinge_class: "cfg-3030-pa6" | "metal-heavy-duty";
   include_shear_walls: boolean;
   include_base_gasket: boolean;
+  detail_level?: "concept" | "order";
+  measurements?: Record<string, number>;
 }
 
 export interface Node3D {
@@ -142,6 +145,7 @@ export interface HoseRouteSpec {
   roof_entry_xy_mm: [number, number];
   boom_pivot_xy_mm?: [number, number];
   boom_link_length_mm?: number;
+  hanging_length_mm?: number;
   roof_underside_z_mm: number;
   obstacle_top_z_mm: number;
   available_headroom_mm: number;
@@ -171,6 +175,43 @@ export interface GeometryClearanceReport {
   notes: string[];
 }
 
+export interface SlidingTrackSpec {
+  door_id: string;
+  product_code: string;
+  cut_length_mm: number;
+  travel_mm: number;
+}
+
+export interface MeasurementItem {
+  id: string;
+  title: string;
+  how: string;
+  unit: string;
+  design_value: number;
+  accept_min: number | null;
+  accept_max: number | null;
+  measured: number | null;
+  status: CheckStatus;
+  blocks: string[];
+}
+
+export interface OrderReadiness {
+  detail_level: "concept" | "order";
+  digital_pass: boolean;
+  ready_to_order: boolean;
+  failed_checks: string[];
+  measurements: MeasurementItem[];
+  physical_only: string[];
+  summary: string;
+}
+
+export interface AirflowReport {
+  cases: { id: string; name: string; suction_pa: number; flow_m3h: number; air_rise_k: number }[];
+  operating_pa: number;
+  fault_pa: number;
+  note: string;
+}
+
 export interface DesignGraph {
   schema_version: string;
   revision: string;
@@ -182,6 +223,7 @@ export interface DesignGraph {
   visual_parts: VisualPart[];
   hose: HoseRouteSpec;
   clearance: GeometryClearanceReport;
+  sliding_tracks?: SlidingTrackSpec[];
   total_mass_kg: number;
   center_of_mass_mm: [number, number, number];
 }
@@ -427,6 +469,8 @@ export interface VariantEvaluation {
   mountability: MountabilityReport;
   invariants: InvariantResult[];
   scorecard: ScoreCard;
+  airflow?: AirflowReport | null;
+  order?: OrderReadiness | null;
 }
 
 export interface AblationImpact {

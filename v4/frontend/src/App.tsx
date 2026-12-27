@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { compareVariantsApi, fetchVariantsMetadata } from "./api";
+import { compareVariantsApi, evaluateVariantApi, fetchVariantsMetadata } from "./api";
 import AssemblyPage from "./pages/AssemblyPage";
 import BomPage from "./pages/BomPage";
 import EvalsPage from "./pages/EvalsPage";
@@ -7,6 +7,7 @@ import PreviewPage from "./pages/PreviewPage";
 import type { OptionChoice, VariantEvaluation, VariantSpec } from "./types";
 
 type PageTab = "preview" | "assembly" | "bom" | "evals";
+const MEASURE_STORAGE_KEY = "workbench_v4_measurements";
 const CUSTOM_STORAGE_KEY = "workbench_v4_custom_variants";
 
 function readInitialTab(): PageTab {
@@ -15,6 +16,16 @@ function readInitialTab(): PageTab {
     return hash;
   }
   return "preview";
+}
+
+function withSavedMeasurements(spec: VariantSpec): VariantSpec {
+  if (spec.detail_level !== "order") return spec;
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(MEASURE_STORAGE_KEY) ?? "{}");
+    return saved && typeof saved === "object" ? { ...spec, measurements: saved } : spec;
+  } catch {
+    return spec;
+  }
 }
 
 function loadSavedCustomVariants(): VariantSpec[] {
@@ -62,7 +73,10 @@ export default function App() {
       const savedCustom = loadSavedCustomVariants().filter(
         (c) => !meta.presets.some((p) => p.id === c.id)
       );
-      const cmp = await compareVariantsApi([...meta.presets, ...savedCustom]);
+      const cmp = await compareVariantsApi([
+        ...meta.presets.map(withSavedMeasurements),
+        ...savedCustom,
+      ]);
       setEvaluations(cmp.evaluations);
       setRecommendedId(cmp.recommended_variant_id);
       setParetoIds(cmp.pareto_frontier_ids);
@@ -87,6 +101,24 @@ export default function App() {
       window.localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(customs));
     } catch {
       // ignore storage quota errors
+    }
+  }
+
+  async function handleMeasure(values: Record<string, number>) {
+    const current = activeEval();
+    if (!current) return;
+    try {
+      setEvaluatingCustom(true);
+      setError(null);
+      const next = await evaluateVariantApi({ ...current.design.variant, measurements: values });
+      window.localStorage.setItem(MEASURE_STORAGE_KEY, JSON.stringify(values));
+      setEvaluations(
+        evaluations().map((e) => (e.design.variant.id === next.design.variant.id ? next : e))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEvaluatingCustom(false);
     }
   }
 
@@ -212,6 +244,8 @@ export default function App() {
               selectedId={selectedId()}
               onSelectVariant={setSelectedId}
               recommendedId={recommendedId()}
+              busy={evaluatingCustom()}
+              onMeasure={handleMeasure}
             />
           </Show>
 

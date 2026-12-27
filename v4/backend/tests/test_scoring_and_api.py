@@ -29,6 +29,7 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
 
     assert not v3.scorecard.all_hard_passed
     assert rec.scorecard.all_hard_passed
+    assert rec.order is not None and rec.order.digital_pass
     assert rec.scorecard.overall_score > v3.scorecard.overall_score + 30.0
     assert rec.mountability.score_0_to_100 > v3.mountability.score_0_to_100 + 40.0
     assert rec.design.clearance.workpiece_loading_ok
@@ -116,7 +117,7 @@ def test_exports_parse_independently_including_step_and_zip():
     assert step_txt.count("MANIFOLD_SOLID_BREP") == phys_count
 
     guide_md = export_fabrication_guide_md(ev)
-    assert "PASSES ALL HARD PHYSICS" in guide_md
+    assert "MEASURE BEFORE ORDERING" in guide_md
     assert "Workshop Assembly Sequence" in guide_md
 
     zip_bytes = export_quotation_pack_zip(ev)
@@ -139,7 +140,7 @@ def test_fastapi_endpoints_and_validation():
 
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json()["version"] == "4.1.0"
+    assert r.json()["version"] == "4.2.0"
 
     r_vars = client.get("/api/variants")
     assert r_vars.status_code == 200

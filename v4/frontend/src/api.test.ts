@@ -9,7 +9,7 @@ describe("V4 frontend schema contract", () => {
       description: "Smoke check",
       dimensions: {
         width_mm: 1674,
-        depth_mm: 1649,
+        depth_mm: 1749,
         height_mm: 1080,
         back_opening_width_mm: 750,
         machine_width_mm: 1600,
