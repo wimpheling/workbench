@@ -23,7 +23,7 @@ from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, Varian
 from .scoring import compare_variants, compute_ablation_impacts, evaluate_variant
 from .variants import get_preset_by_id, get_preset_variants
 
-app = FastAPI(title="Workbench Enclosure V4", version="4.2.0")
+app = FastAPI(title="Workbench Enclosure V4", version="4.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,7 +51,7 @@ class CompareRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "4.2.0"}
+    return {"status": "ok", "version": "4.3.0"}
 
 
 @app.get("/api/variants")
@@ -77,6 +77,7 @@ def list_variants() -> dict[str, object]:
                 {"value": "polycarb-6mm-mullion", "label": "6 mm polycarbonate + removable centre mullion"},
             ],
             "side_access": [
+                {"value": "left-hinged-rear-hatch", "label": "Hinged left door + lift-off plywood rear hatch"},
                 {"value": "sliding-exterior", "label": "Exterior 1D sliding doors (zero swing, zero lifting, zero Lexan holes)"},
                 {"value": "lift-off-framed", "label": "Lift-off · 30×30 alum perimeter frame (T-slot handles, zero Lexan holes)"},
                 {"value": "lift-off-vhb", "label": "Lift-off · 3M VHB J-edge pulls (lightest, zero Lexan holes)"},

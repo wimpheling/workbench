@@ -1,5 +1,78 @@
 {
   "$defs": {
+    "AccessoryMount": {
+      "description": "How a part that is not frame, sheet or door hardware is held up.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "part_id": {
+          "title": "Part Id",
+          "type": "string"
+        },
+        "host_part_id": {
+          "title": "Host Part Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "bolt",
+            "wood-screw",
+            "strap",
+            "hole-fit"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "points_mm": {
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 1,
+          "title": "Points Mm",
+          "type": "array"
+        },
+        "hole_mm": {
+          "description": "Hole drilled in the host sheet; 0 = drill from the real part or no hole.",
+          "title": "Hole Mm",
+          "type": "number"
+        },
+        "standoff_mm": {
+          "default": 0.0,
+          "title": "Standoff Mm",
+          "type": "number"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "part_id",
+        "host_part_id",
+        "kind",
+        "points_mm",
+        "hole_mm"
+      ],
+      "title": "AccessoryMount",
+      "type": "object"
+    },
     "AirflowCase": {
       "properties": {
         "id": {
@@ -471,7 +544,7 @@
       "description": "Compiled, deterministic engineering representation of a VariantSpec.",
       "properties": {
         "schema_version": {
-          "default": "4.2.0",
+          "default": "4.3.0",
           "title": "Schema Version",
           "type": "string"
         },
@@ -572,11 +645,11 @@
           "title": "Glazing",
           "type": "array"
         },
-        "sliding_tracks": {
+        "mounts": {
           "items": {
-            "$ref": "#/$defs/SlidingTrackSpec"
+            "$ref": "#/$defs/AccessoryMount"
           },
-          "title": "Sliding Tracks",
+          "title": "Mounts",
           "type": "array"
         },
         "machine": {
@@ -650,39 +723,9 @@
           "title": "Jam Risk Score",
           "type": "number"
         },
-        "adverse_peak_force_n": {
-          "default": 0.0,
-          "title": "Adverse Peak Force N",
-          "type": "number"
-        },
         "vacuum_on_peak_force_n": {
           "default": 0.0,
           "title": "Vacuum On Peak Force N",
-          "type": "number"
-        },
-        "roller_load_min_n": {
-          "default": 0.0,
-          "title": "Roller Load Min N",
-          "type": "number"
-        },
-        "roller_load_max_n": {
-          "default": 0.0,
-          "title": "Roller Load Max N",
-          "type": "number"
-        },
-        "guide_lateral_peak_n": {
-          "default": 0.0,
-          "title": "Guide Lateral Peak N",
-          "type": "number"
-        },
-        "bottom_swing_mm": {
-          "default": 0.0,
-          "title": "Bottom Swing Mm",
-          "type": "number"
-        },
-        "stop_impact_peak_n": {
-          "default": 0.0,
-          "title": "Stop Impact Peak N",
           "type": "number"
         },
         "solver_stable": {
@@ -755,6 +798,7 @@
             "bifold-track",
             "lift-off-framed",
             "lift-off-vhb",
+            "lift-off-hatch",
             "sliding-exterior"
           ],
           "title": "Mechanism",
@@ -985,6 +1029,14 @@
           "maximum": 900.0,
           "minimum": 600.0,
           "title": "Back Opening Width Mm",
+          "type": "number"
+        },
+        "left_opening_width_mm": {
+          "default": 712.0,
+          "description": "Clear left opening; only used by left-hinged-rear-hatch.",
+          "maximum": 780.0,
+          "minimum": 600.0,
+          "title": "Left Opening Width Mm",
           "type": "number"
         },
         "machine_width_mm": {
@@ -1361,6 +1413,13 @@
             "type": "string"
           },
           "title": "Fixing Issues",
+          "type": "array"
+        },
+        "mounting_issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Mounting Issues",
           "type": "array"
         },
         "notes": {
@@ -2886,105 +2945,6 @@
       "title": "ScoreCard",
       "type": "object"
     },
-    "SlidingTrackSpec": {
-      "description": "Top-hung track geometry for one exterior sliding door.",
-      "properties": {
-        "door_id": {
-          "title": "Door Id",
-          "type": "string"
-        },
-        "product_code": {
-          "title": "Product Code",
-          "type": "string"
-        },
-        "rated_door_kg": {
-          "title": "Rated Door Kg",
-          "type": "number"
-        },
-        "stock_length_mm": {
-          "title": "Stock Length Mm",
-          "type": "number"
-        },
-        "cut_length_mm": {
-          "title": "Cut Length Mm",
-          "type": "number"
-        },
-        "fixing_spacing_mm": {
-          "title": "Fixing Spacing Mm",
-          "type": "number"
-        },
-        "roller_spacing_mm": {
-          "title": "Roller Spacing Mm",
-          "type": "number"
-        },
-        "travel_mm": {
-          "title": "Travel Mm",
-          "type": "number"
-        },
-        "required_travel_mm": {
-          "title": "Required Travel Mm",
-          "type": "number"
-        },
-        "wall_to_track_centre_mm": {
-          "title": "Wall To Track Centre Mm",
-          "type": "number"
-        },
-        "door_to_wall_gap_mm": {
-          "title": "Door To Wall Gap Mm",
-          "type": "number"
-        },
-        "top_overlap_mm": {
-          "title": "Top Overlap Mm",
-          "type": "number"
-        },
-        "bottom_overlap_mm": {
-          "title": "Bottom Overlap Mm",
-          "type": "number"
-        },
-        "side_overlap_mm": {
-          "title": "Side Overlap Mm",
-          "type": "number"
-        },
-        "guide_engagement_mm": {
-          "title": "Guide Engagement Mm",
-          "type": "number"
-        },
-        "handle_below_track_mm": {
-          "title": "Handle Below Track Mm",
-          "type": "number"
-        },
-        "handle_out_of_plane_mm": {
-          "title": "Handle Out Of Plane Mm",
-          "type": "number"
-        },
-        "seal_length_m": {
-          "title": "Seal Length M",
-          "type": "number"
-        }
-      },
-      "required": [
-        "door_id",
-        "product_code",
-        "rated_door_kg",
-        "stock_length_mm",
-        "cut_length_mm",
-        "fixing_spacing_mm",
-        "roller_spacing_mm",
-        "travel_mm",
-        "required_travel_mm",
-        "wall_to_track_centre_mm",
-        "door_to_wall_gap_mm",
-        "top_overlap_mm",
-        "bottom_overlap_mm",
-        "side_overlap_mm",
-        "guide_engagement_mm",
-        "handle_below_track_mm",
-        "handle_out_of_plane_mm",
-        "seal_length_m"
-      ],
-      "title": "SlidingTrackSpec",
-      "type": "object"
-    },
     "StabilityTest": {
       "description": "MuJoCo whole-enclosure stability, bump, and CNC E-stop impulse test.",
       "properties": {
@@ -3212,7 +3172,8 @@
             "swing-doors",
             "lift-off-framed",
             "lift-off-vhb",
-            "sliding-exterior"
+            "sliding-exterior",
+            "left-hinged-rear-hatch"
           ],
           "title": "Side Access",
           "type": "string"
@@ -3271,7 +3232,7 @@
         },
         "detail_level": {
           "default": "concept",
-          "description": "concept = comparison-only layout; order = real connector seating, fixings, glazing bite, door stops and track hardware are modelled and gated.",
+          "description": "concept = comparison-only layout; order = real connector seating, fixings, glazing bite, door stops and accessory mounts are modelled and gated.",
           "enum": [
             "concept",
             "order"

@@ -1,7 +1,7 @@
-"""Order-grade hardware detailing for the 3060 sliding-door design.
+"""Order-grade hardware detailing for the 3060 hinged-door and rear-hatch design.
 
 The concept compiler lays parts out for comparison. This module replaces its
-connectors, doors, tracks, roof retention and electrical mounts with geometry
+connectors, doors, hatch, roof retention and electrical mounts with geometry
 that has to work as real parts: every bracket is seated from its measured STEP
 datum, every pane has slot engagement, every panel has a fixing schedule, and
 every door has something to close against.
@@ -15,8 +15,6 @@ Measured supplier geometry used here (see `docs/ORDER_EVIDENCE.md`):
   13 mm from the corner.
 - AST0300xx slot 8: 8.3 mm mouth, 8.4 mm deep at the centre.
 - GN 237-ZD-60-60: 36 mm hole pitch, countersunk for M8, 15 mm tall.
-- Mantion MA40B: 26.4 x 32.1 mm track, 21-24 mm track-to-door gap, 40 kg/door,
-  rollers 0.2 x door width from each edge.
 """
 
 from __future__ import annotations
@@ -29,6 +27,7 @@ import numpy as np
 
 from .catalog import JOINTS, PANELS, PROFILES
 from .schema import (
+    AccessoryMount,
     ConnectorSpec,
     DoorMechanism,
     EnclosureDimensions,
@@ -38,7 +37,6 @@ from .schema import (
     MachinePlacement,
     PanelElement,
     RangeValue,
-    SlidingTrackSpec,
     VisualPart,
 )
 
@@ -69,12 +67,7 @@ HINGE_Z = (130.0, 525.0, 920.0)
 HINGE_PIN_OUT = 6.4  # GN 237-60: pin axis above its mounting face
 HINGE_BOX = 60.0
 
-TRACK_W, TRACK_H = 26.4, 32.1
-TRACK_TOP_Z = 1085.0
-TRACK_DOOR_GAP = 22.5
-DOOR_WALL_GAP = 5.0
-DOOR_BOTTOM_Z = -19.6
-GUIDE_ENGAGE = 7.0
+HATCH_TAPE = 3.0
 TABLE_ANCHOR_PAD = 4.0
 
 # Shapeoko 5 Pro 4x4: published footprint, and overhangs quoted by the
@@ -130,7 +123,7 @@ class OrderDetail:
     connectors: list[ConnectorSpec] = field(default_factory=list)
     fixings: list[FixingGroup] = field(default_factory=list)
     glazing: list[GlazingRetention] = field(default_factory=list)
-    tracks: list[SlidingTrackSpec] = field(default_factory=list)
+    mounts: list[AccessoryMount] = field(default_factory=list)
     machine: MachinePlacement | None = None
 
 
@@ -138,7 +131,7 @@ class OrderDetail:
 _DROP_PREFIXES = (
     "hw-top-corner-", "hw-bot-corner-", "hw-cjp-", "hw-post-", "hw-midpost-", "hw-roofbar-",
     "hw-table-anchor-", "roof-clamp-", "roof-bolt-", "roof-panel-", "front-left-", "front-right-",
-    "left-rear-", "back-right-", "elec-stop-cradle", "elec-shapeoko-controller", "ref-",
+    "left-rear-", "back-right-", "elec-", "ref-",
 )
 
 
@@ -176,19 +169,26 @@ def panel_holes(p: PanelElement, fixings: list[FixingGroup]) -> list[tuple[float
     return out
 
 
+def mount_holes(p: PanelElement, mounts: list[AccessoryMount]) -> list[tuple[float, float, float]]:
+    """Holes (u, v, diameter) drilled in this sheet for accessories bolted to it, or for its own mounting."""
+    return [
+        (*(round(c, 1) for c in panel_local(p, pt)), m.hole_mm)  # type: ignore[misc]
+        for m in mounts if m.hole_mm > 0 and m.kind == "bolt" and (m.host_part_id == p.id or m.part_id == p.id) for pt in m.points_mm
+    ]
+
+
 def _spaced(lo: float, hi: float, max_step: float) -> list[float]:
     n = max(1, math.ceil((hi - lo) / max_step - 1e-9))
     return [lo + (hi - lo) * i / n for i in range(n + 1)]
 
 
 class _Builder:
-    def __init__(self, dims: EnclosureDimensions, y_mid: float, x_mid: float, hinge_mass: float) -> None:
+    def __init__(self, dims: EnclosureDimensions, y_mid: float, y_left: float, x_mid: float) -> None:
         self.W, self.D, self.H = dims.width_mm, dims.depth_mm, dims.height_mm
         self.dims = dims
-        self.y_mid, self.x_mid = y_mid, x_mid
+        self.y_mid, self.y_left, self.x_mid = y_mid, y_left, x_mid  # roof beam and right post, left post, back post
         self.z_hdr = self.H - P  # underside of the 60 mm tall top rails
         self.z_top = self.H + P
-        self.hinge_mass = hinge_mass
         self.out = OrderDetail()
 
     # -- primitives ---------------------------------------------------------
@@ -278,7 +278,7 @@ class _Builder:
     SCREWS = {
         "PANEL-SCREW-M6-CSK": (16.0, WALL_OUT), "STOP-SCREW-M6X18-CSK": (18.0, WALL_T + 3.0),
         "ROOF-SCREW-M6X18": (18.0, WALL_T + 1.6), "HINGE-BOLT-M8": (16.0, 8.0),
-        "TRACK-SCREW-M6X20": (20.0, WALL_OUT + 5.0),
+        "HATCH-KNOB-M6X20": (20.0, WALL_T + HATCH_TAPE + 1.6),
     }
 
     def fix(self, gid: str, catalog: str, part: str, into: list[str], pts: list[Vec],
@@ -305,6 +305,13 @@ class _Builder:
             self.cjp(f"hw-cjp-{c}-b", (x, yh, -15.0), (0, sy, 0), (0, 0, 1), (sx, 0, 0), (post, f"rail-{side}-bot"))
             self.cjp(f"hw-cjp-{c}-t", (x, yh, zh + 15.0), (0, sy, 0), (0, 0, -1), (sx, 0, 0), (post, f"rail-{side}-top"))
             xc = x - sx * 15.0
+            if c == "rl":
+                # The left door closes into this corner, so the second plate goes outside.
+                for v, z, dz, rail in (("b", -15.0, 1, "bot"), ("t", zh + 15.0, -1, "top")):
+                    self.cjp(f"hw-door-rl-{v}", (-P, yh, z), (0, -1, 0), (0, 0, dz), (-1, 0, 0), (post, f"rail-left-{rail}"))
+                self.cbr("hw-back-rl-b", (x, D + 15.0, 0.0), (sx, 0, 0), (0, 0, 1), (post, "rail-back-bot"))
+                self.cbr("hw-back-rl-t", (x, D + 15.0, zh), (sx, 0, 0), (0, 0, -1), (post, "rail-back-top"))
+                continue
             self.cbr(f"hw-post-{c}-b", (xc, y + sy * 30.0, 0.0), (0, sy, 0), (0, 0, 1), (post, f"rail-{side}-bot"))
             self.cbr(f"hw-post-{c}-t", (xc, y + sy * 30.0, zh), (0, sy, 0), (0, 0, -1), (post, f"rail-{side}-top"))
             # Post to front/back rail. The concept layout had nothing here.
@@ -316,10 +323,17 @@ class _Builder:
                 self.cbr(f"hw-back-{c}-t", (x, D + 15.0, zh), (sx, 0, 0), (0, 0, -1), (post, "rail-back-top"))
         # Midposts: a bracket on each side of the post, top and bottom.
         for name, rail, x, y, axis in (
-            ("left-mid", "left", -15.0, self.y_mid, 1), ("right-mid", "right", W + 15.0, self.y_mid, 1),
+            ("left-mid", "left", -15.0, self.y_left, 1), ("right-mid", "right", W + 15.0, self.y_mid, 1),
             ("back-mid", "back", self.x_mid, D + 15.0, 0),
         ):
             for sgn, tag in ((-1, "a"), (1, "b")):
+                if name == "left-mid" and sgn > 0:
+                    # Door side: plates on both faces instead of a bracket in the opening.
+                    for face, ox, side in ((-P, -1, "out"), (0.0, 1, "in")):
+                        for v, z, dz, end in (("b", -15.0, 1, "bot"), ("t", zh + 15.0, -1, "top")):
+                            self.cjp(f"hw-door-mid-{side}-{v}", (face, y + 15.0, z), (0, 1, 0), (0, 0, dz), (ox, 0, 0),
+                                     ("post-left-mid", f"rail-left-{end}"))
+                    continue
                 d: IVec = (0, sgn, 0) if axis == 1 else (sgn, 0, 0)
                 hx, hy = (x, y + sgn * 30.0) if axis == 1 else (x + sgn * 30.0, y)
                 self.cbr(f"hw-midpost-{name}-{tag}-b", (hx, hy, 0.0), d, (0, 0, 1), (f"post-{name}", f"rail-{rail}-bot"))
@@ -341,7 +355,7 @@ class _Builder:
             ("right-f", (W, 220.0, z), (-1, 0, 0)), ("right-r", (W, D - 220.0, z), (-1, 0, 0)),
             # Mid-span: without these the rails bow inward under suction.
             ("front-m", (W / 2, 0.0, z), (0, 1, 0)), ("back-m", (self.x_mid, D, z), (0, -1, 0)),
-            ("left-m", (0.0, self.y_mid, z), (1, 0, 0)), ("right-m", (W, self.y_mid, z), (-1, 0, 0)),
+            ("left-m", (0.0, self.y_left, z), (1, 0, 0)), ("right-m", (W, self.y_mid, z), (-1, 0, 0)),
         ):
             self.cbr(f"hw-table-anchor-{tag}", heel, d, (0, 0, 1), ("table", f"rail-{tag.split('-')[0]}-bot"),
                      catalog="TABLE-ANCHOR-SET")
@@ -457,137 +471,94 @@ class _Builder:
         self.fix("fix-front-stop-meeting", "PANEL-SCREW-M6-CSK", "front-stop-meeting", ["front-left-stile-meet"],
                  [(lx - 15, 0.0, z) for z in _spaced(80.0, zh - 90.0, 300.0)], 300.0)
 
-    # -- sliding doors ------------------------------------------------------
-    def slider(self, side: str) -> None:
-        """Build in (s, n) where s runs along the wall and n points outward, then map to world."""
-        left = side == "left-rear"
-        zh = self.z_hdr
-        if left:
-            open0, open1, park_limit = self.y_mid + 30, self.D - 30, -P
-            leaf0, leaf1 = open0 - 44.5, open1 + 16
-            span0, span1 = -P, 1770.0 if self.D >= 1740 else self.D + 20
-            stock, cut = 1900.0, 0.0
-
-            def box(s0: float, s1: float, n0: float, n1: float, z0: float, z1: float) -> tuple[Vec, Vec]:
-                return (-P - n1, s0, z0), (-P - n0, s1, z1)
-        else:
-            open0, open1, park_limit = self.x_mid + 30, self.W, -P
-            leaf0, leaf1 = open0 - 44.5, open1 + 16
-            span0, span1 = 60.0, 1700.0
-            stock, cut = 1650.0, 0.0
-
-            def box(s0: float, s1: float, n0: float, n1: float, z0: float, z1: float) -> tuple[Vec, Vec]:
-                return (s0, self.D + P + n0, z0), (s1, self.D + P + n1, z1)
-
-        cut = span1 - span0
-        ex = (-260.0, 0.0, 0.0) if left else (0.0, 260.0, 0.0)
-        nrm = "x" if left else "y"
-        mg = f"{side}-a"
-        # 1. Trim strips continue the wall plane around the opening, so the door seals on one face.
-        mid0 = (self.y_mid if left else self.x_mid) + 1.0
-        end = self.D + P if left else self.W + P
-        top_z0 = TRACK_TOP_Z - TRACK_H - TRACK_DOOR_GAP - 20.4
-        rail = "left" if left else "back"
-        mid_post = f"post-{rail}-mid"
-        far_post = "post-rl" if left else "post-rr"
-        for tag, s0, s1, z0, z1, into in (
-            ("head", mid0, end, top_z0, self.z_top - 1, f"rail-{rail}-top"),
-            ("sill", mid0, end, -59.0, -1.0, f"rail-{rail}-bot"),
-            ("mid", mid0, open0 - 1, -0.5, top_z0 - 0.5, mid_post),
-            ("far", open1 + 1, end, -0.5, top_z0 - 0.5, far_post),
-        ):
-            lo, hi = box(s0, s1, WALL_GAP, WALL_OUT, z0, z1)
-            self.panel(f"trim-{side}-{tag}", f"{side} opening trim ({tag})", "PLY-9MM", lo, hi, nrm, "walls", "#d4b483", ex)
-            if tag in ("head", "sill"):
-                z_s = zh + 15 if tag == "head" else -15.0
-                pts = [box(s, s, 0, 0, z_s, z_s)[0] for s in _spaced(s0 + 20, min(s1 - 20, self.D - 20) if left else s1 - 20, 300.0)]
-            else:
-                s_s = (self.y_mid + 15 if left else self.x_mid + 15) if tag == "mid" else (self.D + 15 if left else self.W + 15)
-                pts = [box(s_s, s_s, 0, 0, z, z)[0] for z in _spaced(60.0, top_z0 - 60, 300.0)]
-            self.fix(f"fix-trim-{side}-{tag}", "PANEL-SCREW-M6-CSK", f"trim-{side}-{tag}", [into], pts, 300.0,
-                     "flush countersunk: the door runs 5 mm in front of this face")
-        # 2. Door leaf.
-        n0 = WALL_OUT + DOOR_WALL_GAP
-        n1, nc = n0 + P, n0 + P / 2
-        z0 = DOOR_BOTTOM_Z
-        z1 = TRACK_TOP_Z - TRACK_H - TRACK_DOOR_GAP
-        lw, lh = leaf1 - leaf0, z1 - z0
-        lo, hi = box(leaf0 + P, leaf1 - P, n0, n1, z0 + P, z1 - P)
-        self.pane(side, f"{side} sliding glazing (4 mm polycarbonate, {PANE_BITE:.0f} mm slot bite)", "PC-4MM", lo, hi, nrm, mg, ex)
-        for tag, s0, s1, a, b in (
-            ("stile-1", leaf0, leaf0 + P, z0, z1), ("stile-2", leaf1 - P, leaf1, z0, z1),
-            ("rail-top", leaf0 + P, leaf1 - P, z1 - P, z1), ("rail-bot", leaf0 + P, leaf1 - P, z0, z0 + P),
-        ):
-            lo, hi = box(s0, s1, n0, n1, a, b)
-            self.bar(f"{side}-slide-{tag}", f"{side} sliding door {tag}", side, lo, hi, mg, ex)
-        outd: IVec = (-1, 0, 0) if left else (0, 1, 0)
-        for tag, s, ds, st in (("1", leaf0 + 15, 1, "stile-1"), ("2", leaf1 - 15, -1, "stile-2")):
-            d: IVec = (0, ds, 0) if left else (ds, 0, 0)
-            for v, z, dz, r in (("b", z0 + 15, 1, "rail-bot"), ("t", z1 - 15, -1, "rail-top")):
-                self.cjp(f"{side}-plate-{tag}-{v}", box(s, s, n1, n1, z, z)[0], d, (0, 0, dz), outd,
-                         (f"{side}-slide-{st}", f"{side}-slide-{r}"), side, mg)
-        hz = 450.0
-        lo, hi = box(leaf0 + 6, leaf0 + 24, n1, n1 + 32, hz - 60, hz + 60)
-        self.part(f"{side}-slide-handle", f"{side} pull handle", "hardware", side, lo, hi, color="#0f172a",
-                  motion_group=mg, catalog_id="DOOR-HANDLE-M443", mass_kg=0.08, provenance="datasheet-estimate", explode_dir=ex)
-        # 3. Track, wall brackets, rollers, floor guide.
-        lo, hi = box(span0, span1, nc - TRACK_W / 2, nc + TRACK_W / 2, TRACK_TOP_Z - TRACK_H, TRACK_TOP_Z)
-        track_cat = "SLIDING-TRACK-MA40B-190" if left else "SLIDING-TRACK-MA40B-165"
-        self.part(f"{side}-track", f"{side} Mantion MA40B track, {cut:.0f} mm", "hardware", side, lo, hi,
-                  color="#0ea5e9", catalog_id=track_cat, mass_kg=round(cut / 1000 * 0.62, 2),
-                  provenance="verified-spec", explode_dir=ex)
-        n_fix = max(2, math.ceil((cut - 210) / 440.0) + 1)
-        f_pts: list[Vec] = []
-        for i in range(n_fix):
-            s = span0 + 120 + (cut - 210) * i / (n_fix - 1)  # offset keeps holes off the sheet joint
-            lo, hi = box(s - 11, s + 11, WALL_OUT + 0.1, nc + 6, TRACK_TOP_Z + 0.1, TRACK_TOP_Z + 17)
-            self.part(f"{side}-track-bracket-{i}", f"Mantion 2528 wall bracket + 3 mm packer ({side})", "hardware", side,
-                      lo, hi, color="#94a3b8", catalog_id="TRACK-BRACKET-2528", mass_kg=0.03,
-                      provenance="datasheet-estimate", explode_dir=ex)
-            f_pts.append(box(s, s, 0, 0, zh + 45, zh + 45)[0])
-        self.fix(f"fix-{side}-track", "TRACK-SCREW-M6X20", f"{side}-track", [f"rail-{rail}-top"], f_pts,
-                 (cut - 210) / (n_fix - 1), "through trim/wall into the upper header slot")
-        r_off = 0.2 * lw
-        for i, s in enumerate((leaf0 + r_off, leaf1 - r_off)):
-            lo, hi = box(s - 30, s + 30, nc - 12, nc + 12, z1 + 0.1, TRACK_TOP_Z - TRACK_H - 0.1)
-            self.part(f"{side}-roller-{i}", f"MA40B roller stem + plate 10036 ({side})", "hardware", side, lo, hi,
-                      color="#f59e0b", motion_group=mg, catalog_id=track_cat, mass_kg=0.12,
-                      provenance="verified-spec", explode_dir=ex)
-        g_s = (self.y_mid if left else self.x_mid) + 7.0
-        shelf = z0 + GUIDE_ENGAGE - 21.0
-        lo, hi = box(g_s - 20, g_s + 40, WALL_OUT + 0.1, WALL_OUT + 3.1, -58.0, shelf - 3)
-        self.part(f"{side}-guide-angle", f"{side} floor-guide angle 40x40x3", "hardware", side, lo, hi,
-                  color="#94a3b8", catalog_id="GUIDE-ANGLE-40", mass_kg=0.05, provenance="assumed", explode_dir=ex)
-        lo, hi = box(g_s - 20, g_s + 40, WALL_OUT + 0.1, WALL_OUT + 40, shelf - 3, shelf)
-        self.part(f"{side}-guide-shelf", f"{side} guide shelf with Mantion 1103 guide", "hardware", side, lo, hi,
-                  color="#94a3b8", catalog_id="GUIDE-ANGLE-40", mass_kg=0.05, provenance="assumed", explode_dir=ex)
-        self.fix(f"fix-{side}-guide", "TRACK-SCREW-M6X20", f"{side}-guide-angle", [f"rail-{rail}-bot"],
-                 [box(g_s + 5, 0, 0, 0, -45.0, -45.0)[0], box(g_s + 30, 0, 0, 0, -45.0, -45.0)[0]], 25.0,
-                 "add a 2 mm washer: the angle is thinner than the track bracket and packer")
-        need = open1 + 16 - open0
-        travel = min(need, leaf0 - park_limit - 2)
-        pnl = self.out.panels[-1]
-        mass = (2 * (lw + lh - 2 * P) / 1000 * PROFILES["AST03003004"].mass_kg_per_m
-                + pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2] / 1e9 * PANELS["PC-4MM"].density_kg_per_m3
-                + 4 * 0.095 + 2 * 0.12 + 0.08)
-        lo, hi = box(leaf0, leaf1, n0, n1, z0, z1)
-        piv = _box(lo, hi)[0]
+    # -- left door ----------------------------------------------------------
+    def left_door(self) -> None:
+        """One leaf hinged on the middle post, set into the opening like the front doors."""
+        side, mg, ex = "left-rear", "left-rear-a", (-240.0, 0.0, 0.0)
+        o0, o1 = self.y_left + 30.0, self.D - 30.0
+        y0, y1 = o0 + FRONT_GAP, o1 - FRONT_GAP
+        z0, z1 = FRONT_GAP, self.z_hdr - FRONT_GAP
+        self.pane(side, f"left door glazing (4 mm polycarbonate, {PANE_BITE:.0f} mm slot bite)", "PC-4MM",
+                  (-P, y0 + P, z0 + P), (0.0, y1 - P, z1 - P), "x", mg, ex)
+        glass = self.out.panels[-1].size_mm
+        for tag, a, b, za, zb in (("stile-hinge", y0, y0 + P, z0, z1), ("stile-free", y1 - P, y1, z0, z1),
+                                  ("rail-top", y0 + P, y1 - P, z1 - P, z1), ("rail-bot", y0 + P, y1 - P, z0, z0 + P)):
+            self.bar(f"{side}-{tag}", f"left door {tag}", side, (-P, a, za), (0.0, b, zb), mg, ex)
+        for st, y, dy in (("hinge", y0 + 15, 1), ("free", y1 - 15, -1)):
+            for v, z, dz, r in (("b", z0 + 15, 1, "bot"), ("t", z1 - 15, -1, "top")):
+                self.cjp(f"{side}-plate-{st}-{v}", (-P, y, z), (0, dy, 0), (0, 0, dz), (-1, 0, 0),
+                         (f"{side}-stile-{st}", f"{side}-rail-{r}"), side, mg)
+        pin_x, pin_y = -P - HINGE_PIN_OUT, o0 + FRONT_GAP / 2
+        for i, hz in enumerate(HINGE_Z):
+            for leaf, mot, suf in (("frame", "static", "POS"), ("door", mg, "NEG")):
+                self.part(f"{side}-hinge-{i}-{leaf}", f"GN 237-ZD-60-60-A-SW hinge (left door, {leaf} leaf)", "hardware", side,
+                          (-P - 15.0, pin_y - HINGE_BOX / 2, hz - HINGE_BOX / 2), (-P, pin_y + HINGE_BOX / 2, hz + HINGE_BOX / 2),
+                          color="#94a3b8", motion_group=mot, catalog_id="HINGE-ZN-HEAVY", step_mesh_id=f"GN237_{suf}",
+                          rotation_deg=(0.0, 0.0, -90.0), step_source_file="v4/assets/step/237-ZD-30-30-A-SW.step", mass_kg=0.08,
+                          provenance="verified-spec", explode_dir=(-140.0, 0.0, 0.0))
+        self.fix(f"fix-{side}-hinges", "HINGE-BOLT-M8", f"{side}-hinges", ["post-left-mid", f"{side}-stile-hinge"],
+                 [(-P, y, hz + dz) for hz in HINGE_Z for y in (self.y_left + 15, y0 + 15) for dz in (-18.0, 18.0)], 36.0,
+                 "ISO 10642 M8x16 countersunk + slot-8 M8 nut")
+        zc = (z0 + z1) / 2
+        self.part(f"{side}-handle", "left door U-handle", "hardware", side, (-P - 36.0, y1 - 24, zc - 57.5), (-P, y1 - 6, zc + 57.5),
+                  color="#0f172a", motion_group=mg, catalog_id="DOOR-HANDLE-M443", mass_kg=0.09, provenance="assumed", explode_dir=ex)
+        cy = y1 - 95.0
+        self.part(f"{side}-mag-catch", "GN 4470-50-C2-L3 magnetic catch (left door)", "hardware", side,
+                  (0.0, cy - 25, self.z_hdr - 38.5), (12.0, cy + 25, self.z_hdr + 30.0), color="#cbd5e1",
+                  catalog_id="GN4470-CATCH", step_mesh_id="GN4470", rotation_deg=(180.0, 0.0, 90.0),
+                  step_source_file="v3/backend/enclosure/assets/GN_4470-50-C2-L3-SR.step",
+                  mass_kg=0.06, provenance="verified-spec", explode_dir=(120.0, 0.0, 0.0))
+        # Stop strips inside, clear of the corner plates and the catch.
+        s0, s1 = o0 + 65.0, cy - 28.0
+        for tag, za, zb, rail, zs in (("top", self.z_hdr - 30, self.z_hdr + 29, "rail-left-top", self.z_hdr + 15), ("bot", -29.0, 30.0, "rail-left-bot", -15.0)):
+            self.panel(f"left-stop-{tag}", f"Left door stop strip ({tag})", "PLY-9MM", (3.0, s0, za), (3.0 + WALL_T, s1, zb), "x",
+                       "front-stops", "#d4b483", (120.0, 0.0, 0.0))
+            self.fix(f"fix-left-stop-{tag}", "STOP-SCREW-M6X18-CSK", f"left-stop-{tag}", [rail],
+                     [(3.0, y, zs) for y in _spaced(s0 + 25, s1 - 25, 300.0)], 300.0, "3 mm EPDM tape behind and on the door side")
+        w, h = y1 - y0, z1 - z0
+        mass = (glass[0] * glass[1] * glass[2] / 1e9 * PANELS["PC-4MM"].density_kg_per_m3
+                + 2 * (w + h - 2 * P) / 1000 * PROFILES["AST03003004"].mass_kg_per_m + 4 * 0.095 + 3 * 0.08 + 0.25)
         self.out.doors.append(
-            DoorMechanism(id=side, name=f"{side} sliding door", side=side, mechanism="sliding-exterior",  # type: ignore[arg-type]
-                          hinge_pivot_mm=piv, open_angle_deg=100.0, swing_sign=1, leaf_width_mm=lw, leaf_height_mm=lh,
-                          leaf_mass_kg=round(mass, 3), hinge_count=0, hinge_catalog_id="HINGE-ZN-HEAVY",
-                          part_ids_primary=[p.id for p in self.out.parts if p.motion_group == mg], hardware_parts_count=16)
-        )
-        self.out.tracks.append(
-            SlidingTrackSpec(door_id=side, product_code=f"MA40B-{stock / 10:.0f}", rated_door_kg=40.0, stock_length_mm=stock,
-                             cut_length_mm=round(cut, 1), fixing_spacing_mm=round((cut - 210) / (n_fix - 1), 1),
-                             roller_spacing_mm=round(lw - 2 * r_off, 1), travel_mm=round(travel, 1), required_travel_mm=round(need, 1),
-                             wall_to_track_centre_mm=round(nc - WALL_OUT, 1), door_to_wall_gap_mm=DOOR_WALL_GAP,
-                             top_overlap_mm=round(z1 - top_z0, 1), bottom_overlap_mm=round(-1.0 - z0, 1),
-                             side_overlap_mm=round(min(open0 - 1 - leaf0, leaf1 - open1 - 1), 1), guide_engagement_mm=GUIDE_ENGAGE,
-                             handle_below_track_mm=round(TRACK_TOP_Z - TRACK_H - hz, 1), handle_out_of_plane_mm=round(P / 2 + 32, 1),
-                             seal_length_m=round(2 * (lw + lh) / 1000, 2))
-        )
+            DoorMechanism(id=side, name="left door", side=side, mechanism="swing",
+                          hinge_pivot_mm=(pin_x, pin_y, zc), open_angle_deg=100.0, swing_sign=1, leaf_width_mm=w, leaf_height_mm=h,
+                          leaf_mass_kg=round(mass, 3), hinge_count=3, hinge_catalog_id="HINGE-ZN-HEAVY", hinge_z_stations_mm=list(HINGE_Z),
+                          hardware_parts_count=12, part_ids_primary=[p.id for p in self.out.parts if p.motion_group == mg]))
+
+    # -- rear hatch ---------------------------------------------------------
+    def hatch(self) -> None:
+        """Plain sheet over the back-right opening: suction seats it, six knob screws hold it."""
+        side, mg, ex = "back-right", "back-right-a", (0.0, 260.0, 0.0)
+        y = self.D + P
+        x0, x1, z0, z1 = self.x_mid + 1.0, self.W + P, -30.0, self.z_top - 1.0
+        self.panel("hatch-back-right", "Lift-off rear hatch (9 mm plywood)", "PLY-9MM", (x0, y + HATCH_TAPE, z0),
+                   (x1, y + HATCH_TAPE + WALL_T, z1), "y", side, "#d4b483", ex, motion=mg)
+        mass = self.out.parts[-1].mass_kg
+        pts: list[Vec] = [(x, y, z) for x in (self.x_mid + 15, self.W + 15) for z in (60.0, 525.0, 990.0)]
+        self.fix("fix-hatch", "HATCH-KNOB-M6X20", "hatch-back-right", ["post-back-mid", "post-rr"], pts, 465.0, "hand-tight star knobs; nuts stay in the posts")
+        yo = y + HATCH_TAPE + WALL_T
+        for i, (x, _, z) in enumerate(pts):
+            self.part(f"hatch-knob-{i}", "M6 star knob", "hardware", side, (x - 12.5, yo, z - 12.5), (x + 12.5, yo + 18, z + 12.5), shape="cylinder",
+                      rotation_deg=(90.0, 0.0, 0.0), color="#0f172a", motion_group=mg, catalog_id="HATCH-KNOB-M6X20", mass_kg=0.02, provenance="assumed", explode_dir=ex)
+        xc = (x0 + x1) / 2
+        for tag, x in (("l", xc - 220), ("r", xc + 220)):
+            self.part(f"hatch-handle-{tag}", f"rear hatch U-handle ({tag})", "hardware", side, (x - 9, yo, 467.5), (x + 9, yo + 36, 582.5),
+                      color="#0f172a", motion_group=mg, catalog_id="DOOR-HANDLE-M443", mass_kg=0.09, provenance="assumed", explode_dir=ex)
+            self.mount(f"hatch-handle-{tag}", "hatch-back-right", "bolt", [(x, yo, 480.0), (x, yo, 570.0)], 0.0, 0.0,
+                       "Drill to match the real handle, screw heads and washers inside")
+        # Carries the sheet's weight while the knobs go in and out.
+        self.panel("trim-hatch-ledge", "Ledge under the rear hatch", "PLY-9MM", (x0, y + WALL_GAP, -59.0), (x1, y + WALL_OUT, z0 - 1), "y",
+                   "walls", "#d4b483", ex)
+        self.fix("fix-hatch-ledge", "PANEL-SCREW-M6-CSK", "trim-hatch-ledge", ["rail-back-bot"],
+                 [(x, y, -45.0) for x in _spaced(x0 + 14, self.W - 5, 300.0)], 300.0)
+        self.out.doors.append(
+            DoorMechanism(id=side, name="rear hatch", side=side, mechanism="lift-off-hatch", hinge_pivot_mm=(xc, y + HATCH_TAPE + WALL_T / 2, (z0 + z1) / 2),
+                          open_angle_deg=100.0, leaf_width_mm=x1 - x0, leaf_height_mm=z1 - z0, leaf_mass_kg=round(mass + 6 * 0.02 + 2 * 0.09, 3),
+                          hinge_count=0, hinge_catalog_id="HINGE-ZN-HEAVY", hardware_parts_count=8,
+                          part_ids_primary=[p.id for p in self.out.parts if p.motion_group == mg]))
+
+    def mount(self, part: str, host: str, kind: str, pts: list[Vec], hole: float, standoff: float, note: str) -> None:
+        self.out.mounts.append(AccessoryMount(id=f"mount-{part}", part_id=part, host_part_id=host, kind=kind,  # type: ignore[arg-type]
+                                              points_mm=pts, hole_mm=hole, standoff_mm=standoff, note=note))
 
     # -- roof, walls, electrical, machine -----------------------------------
     def roof(self) -> None:
@@ -618,7 +589,7 @@ class _Builder:
                 continue
             k = 1 if pnl.normal_axis == "x" else 0
             a0, a1 = pnl.center_mm[k] - pnl.size_mm[k] / 2, pnl.center_mm[k] + pnl.size_mm[k] / 2
-            mid = self.y_mid if k == 1 else self.x_mid
+            mid = self.x_mid if k == 0 else self.y_left if pnl.id.startswith("wall-left") else self.y_mid
             low = a0 < 0
             s0, s1 = (-15.0, mid - 15.0) if low else (mid + 15.0, (D if k == 1 else W) + 15.0)
             assert a0 < s0 < s1 < a1, pnl.id
@@ -647,17 +618,60 @@ class _Builder:
             out.append(p)
         return out
 
-    def electrical(self) -> None:
-        # Outside the dust, on the roof, clear of the hose elbow and the sliding door.
-        z = self.z_top + WALL_T
-        self.part("elec-shapeoko-controller", "Shapeoko 5 Pro controller (337x171x89 mm) on the roof, outside the dust", "electrical",
-                  "rear-electrical", (60.0, self.D - 200.0, z + 0.5), (397.0, self.D - 29.0, z + 89.5), color="#334155",
-                  catalog_id="REAR-ELECTRICAL-KIT", mass_kg=2.4, provenance="datasheet-estimate", explode_dir=(0.0, 160.0, 220.0))
-        self.part("elec-stop-cradle", "E-STOP pendant cradle, outside, front-left corner", "printed", "rear-electrical",
-                  (-80.0, -160.0, 300.0), (-32.0, -32.0, 454.0), color="#ef4444", rotation_deg=(0.0, 0.0, 90.0),
+    def electrical(self, panels: list[PanelElement]) -> list[PanelElement]:
+        """E-stop, controller and cable entry outside the back wall, where V3 had them."""
+        host, yo, zc = "wall-back-left", self.D + P + WALL_OUT, self.H / 2
+        ex = (0.0, 320.0, 0.0)
+        # E-stop holder at the rear-left corner, 6 mm off the wall for the retaining strap.
+        x = 110.0
+        self.part("elec-stop-cradle", "E-stop pendant holder, outside back wall, rear-left", "printed", "rear-electrical",
+                  (x - 64, yo + 6, zc - 77), (x + 64, yo + 54, zc + 77), color="#ef4444", rotation_deg=(0.0, 0.0, 180.0),
                   catalog_id="REAR-ELECTRICAL-KIT", step_mesh_id="ESTOP_CRADLE",
-                  step_source_file="v4/assets/custom/printed/estop_pendant_cradle.step", mass_kg=0.28,
-                  provenance="assumed", explode_dir=(-200.0, -120.0, 0.0))
+                  step_source_file="v4/assets/custom/printed/estop_pendant_cradle.step", mass_kg=0.28, provenance="assumed", explode_dir=ex)
+        self.mount("elec-stop-cradle", host, "bolt", [(x + dx, yo, zc + dz) for dx in (-20.0, 20.0) for dz in (-45.0, 30.0)], 5.5, 6.0,
+                   "M5 bolts, 6 mm spacers, broad washers and lock nuts inside")
+        # Controller on its own board: works whatever holes the real case has.
+        cx, bz0, bz1 = min(self.W / 2, self.x_mid - 200), zc - 190.0, zc + 190.0
+        b0, b1 = yo + 10.0, yo + 10.0 + WALL_T
+        self.panel("elec-controller-board", "Controller backing board", "PLY-9MM", (cx - 115, b0, bz0), (cx + 115, b1, bz1), "y", "rear-electrical", "#d4b483", ex)
+        self.mount("elec-controller-board", host, "bolt", [(cx + dx, yo, z) for dx in (-100.0, 100.0) for z in (bz0 + 25, bz1 - 25)], 5.5, 10.0,
+                   "M5 bolts, 10 mm spacers, broad washers and lock nuts inside")
+        self.panel("elec-controller-shelf", "Controller shelf", "PLY-9MM", (cx - 90, b1, zc - 178.0), (cx + 90, b1 + 89, zc - 169.0), "z", "rear-electrical", "#d4b483", ex)
+        self.mount("elec-controller-shelf", "elec-controller-board", "wood-screw", [(cx + dx, b1, zc - 173.5) for dx in (-70.0, 0.0, 70.0)], 4.5, 0.0,
+                   "4x35 wood screws through the board into the shelf edge, plus glue")
+        self.part("elec-shapeoko-controller", "Shapeoko 5 Pro controller (171x89x337 mm), outside back wall", "electrical", "rear-electrical",
+                  (cx - 85.5, b1, zc - 168.9), (cx + 85.5, b1 + 89, zc + 168.1), color="#334155", catalog_id="REAR-ELECTRICAL-KIT",
+                  mass_kg=2.4, provenance="datasheet-estimate", explode_dir=ex)
+        self.mount("elec-shapeoko-controller", "elec-controller-board", "strap", [(cx, b1, zc - 100), (cx, b1, zc + 100)], 0.0, 0.0,
+                   "Two 25 mm buckle straps round case and board; keep the vents open")
+        # Cable entry low beside the middle post, as in V3.
+        gx, gz = self.x_mid - 65.0, 100.0
+        self.part("elec-cable-grommet", "Split cable grommet, 50 mm", "printed", "rear-electrical", (gx - 32, yo - 10, gz - 32), (gx + 32, yo + 4, gz + 32),
+                  color="#0f172a", catalog_id="REAR-ELECTRICAL-KIT", step_mesh_id="CABLE_GROMMET_TPU",
+                  step_source_file="v4/assets/custom/printed/cable_grommet_split_50mm.step", mass_kg=0.05, provenance="verified-spec", explode_dir=ex)
+        self.mount("elec-cable-grommet", host, "hole-fit", [(gx, yo, gz)], 50.0, 0.0, "Press fit in the 50 mm hole")
+        out = []
+        for p in panels:
+            if p.id == host:
+                cu, cv = panel_local(p, (gx, yo, gz))
+                p = p.model_copy(update={"name": "Back fixed wall (controller, E-stop and cable entry)",
+                                         "cutouts_mm": [{"kind": 1.0, "cx": round(cu, 1), "cy": round(cv, 1), "d": 50.0}]})
+            out.append(p)
+        return out
+
+    def filter_cassette(self, parts: list[VisualPart]) -> list[VisualPart]:
+        """Seat the filter cassette on the wall. The concept left it hanging 33 mm inside."""
+        out = []
+        for p in parts:
+            if p.id == "airflow-inlet-g4-cassette":
+                t, y, z = p.size_mm[0], p.center_mm[1], p.center_mm[2]
+                xf = self.W + P + WALL_GAP - 0.1
+                p = p.model_copy(update={"center_mm": (xf - t / 2, y, z)})
+                hy, hz = p.size_mm[1] / 2 - 6.0, p.size_mm[2] / 2 - 6.0
+                self.mount(p.id, "wall-right-rear", "wood-screw", [(xf, y + a * hy, z + b * hz) for a in (-1, 1) for b in (-1, 1)], 0.0, 0.0,
+                           "Four 3.5x12 screws through the flange into the plywood")
+            out.append(p)
+        return out
 
     def place_machine(self) -> None:
         table = -64.1
@@ -666,8 +680,7 @@ class _Builder:
         x0 = 45.0
         spare_y = self.D - (OVERHANG_FRONT + fy + OVERHANG_REAR)
         y0 = OVERHANG_FRONT + min(50.0, max(0.0, spare_y / 2))
-        # The filter cassette stands 25 mm in from the right wall.
-        right_limit = self.W - 25.0
+        right_limit = self.W
         self.out.machine = MachinePlacement(
             footprint_mm=MACHINE_FOOTPRINT, origin_xy_mm=(x0, round(y0, 1)), overhang_front_mm=OVERHANG_FRONT,
             overhang_rear_mm=OVERHANG_REAR, overhang_left_mm=OVERHANG_LEFT, overhang_right_mm=OVERHANG_RIGHT,
@@ -727,21 +740,22 @@ def joints_from_connectors(
 
 
 def build_order_detail(
-    dims: EnclosureDimensions, y_mid: float, x_mid: float, parts: list[VisualPart], panels: list[PanelElement],
+    dims: EnclosureDimensions, y_mid: float, y_left: float, x_mid: float, parts: list[VisualPart], panels: list[PanelElement],
     joints: list[JointConnection], node_xyz: dict[str, Vec], part_of_member: dict[str, str],
 ) -> OrderDetail:
-    b = _Builder(dims, y_mid, x_mid, 0.16)
+    b = _Builder(dims, y_mid, y_left, x_mid)
     keep_parts = [p for p in parts if not p.id.startswith(_DROP_PREFIXES)]
     keep_panels = [p for p in panels if not p.id.startswith(_DROP_PREFIXES)]
     b.frame()
     b.anchors()
     b.roof()
     b.front()
-    b.slider("left-rear")
-    b.slider("back-right")
+    b.left_door()
+    b.hatch()
     b.wall_fixings(keep_panels)
     keep_panels = b.relief(keep_panels)
-    b.electrical()
+    keep_panels = b.electrical(keep_panels)
+    keep_parts = b.filter_cassette(keep_parts)
     b.place_machine()
     o = b.out
     o.joints, o.connectors = joints_from_connectors(joints, o.connectors, node_xyz, part_of_member)

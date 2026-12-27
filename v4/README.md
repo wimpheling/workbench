@@ -8,10 +8,10 @@ imperative design), `v4/` compiles a declarative typed schema (`v4/schema/`)
 into two real physical solvers, cost & mountability scoring, and fabrication
 exports. The order-grade design takes about 7 s, concepts about 1 s:
 
-**Only `hybrid-3060-sliding` is order-grade.** Its brackets, fixings, panes,
-tracks and stops are modelled and gated. The other presets are comparison
+**Only `hybrid-3060-hinged` is order-grade.** Its brackets, fixings, panes,
+stops and accessory mounts are modelled and gated. The other presets are comparison
 concepts. See [docs/ORDER_EVIDENCE.md](docs/ORDER_EVIDENCE.md) for sources,
-assumptions and design changes. The **Can I order this?** panel takes the 12
+assumptions and design changes. The **Can I order this?** panel takes the 13
 measurements that must be made on the real machine and only then says "Ready".
 
 1. **3D Semi-Rigid Frame + Shear Diaphragm + Plate FEA** (`enclosure_v4/fea.py`):
@@ -32,11 +32,11 @@ measurements that must be made on the real machine and only then says "Ready".
      lateral impulse** tilt-and-recovery replay.
    - Articulated dust-hose sweep across full 4×4 CNC XYZ travel on a passive
      swinging arm, with drag read from the constraint force (incorporating PR #23 headroom & bend-radius findings).
-   - 3D top-hung sliding doors: rollers, floor-guide contact, seals, off-centre
-     pull, vacuum running, and an end-stop slam (order-grade design).
+   - Pull needed to open each hinged door against running suction and its catch
+     (order-grade design).
    - Any solver reset fails the check instead of being reported as a result.
 3. **Explicit Invariants, Ablations & A/B Benchmarking** (`enclosure_v4/scoring.py`):
-   - 15 hard gates for concepts and 32 for the order-grade design, plus advisories, spanning structure, dynamics, geometry,
+   - 15 hard gates for concepts and 29 for the order-grade design, plus advisories, spanning structure, dynamics, geometry,
      4×4 workpiece loading, right-wall passive baffled airflow (`>= 2× hose bore`),
      hose headroom/drag, and mounting complexity.
    - Portugal/EU `[min, nominal, max]` EUR BOM estimates with explicit
@@ -81,7 +81,7 @@ For hot-reload frontend development, run the backend on port `8004` and
 cd v4
 uv run python -m enclosure_v4.cli benchmark
 uv run python -m enclosure_v4.cli export-schemas --out schema
-uv run python -m enclosure_v4.cli export --variant hybrid-3060-sliding --out artifacts
+uv run python -m enclosure_v4.cli export --variant hybrid-3060-hinged --out artifacts
 ```
 
 ## Validation & Physical Limits

@@ -448,6 +448,7 @@ export default function PreviewPage(props: PreviewPageProps) {
               const isPct =
                 d.mechanism === "lift-off-framed" ||
                 d.mechanism === "lift-off-vhb" ||
+                d.mechanism === "lift-off-hatch" ||
                 d.mechanism === "sliding-exterior";
               const maxSlider = isPct ? 100 : d.open_angle_deg;
               const val = () => Math.round(doorAngles()[d.id] ?? 0);

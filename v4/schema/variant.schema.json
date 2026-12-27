@@ -31,6 +31,14 @@
           "title": "Back Opening Width Mm",
           "type": "number"
         },
+        "left_opening_width_mm": {
+          "default": 712.0,
+          "description": "Clear left opening; only used by left-hinged-rear-hatch.",
+          "maximum": 780.0,
+          "minimum": 600.0,
+          "title": "Left Opening Width Mm",
+          "type": "number"
+        },
         "machine_width_mm": {
           "default": 1600.0,
           "maximum": 2200.0,
@@ -175,7 +183,8 @@
         "swing-doors",
         "lift-off-framed",
         "lift-off-vhb",
-        "sliding-exterior"
+        "sliding-exterior",
+        "left-hinged-rear-hatch"
       ],
       "title": "Side Access",
       "type": "string"
@@ -234,7 +243,7 @@
     },
     "detail_level": {
       "default": "concept",
-      "description": "concept = comparison-only layout; order = real connector seating, fixings, glazing bite, door stops and track hardware are modelled and gated.",
+      "description": "concept = comparison-only layout; order = real connector seating, fixings, glazing bite, door stops and accessory mounts are modelled and gated.",
       "enum": [
         "concept",
         "order"

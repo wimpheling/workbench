@@ -109,6 +109,6 @@ def verify(design: DesignGraph) -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    report = verify(compile_variant(get_preset_by_id("hybrid-3060-sliding")))
+    report = verify(compile_variant(get_preset_by_id("hybrid-3060-hinged")))
     print(json.dumps(report, indent=1))
     sys.exit(1 if report["failures"] else 0)

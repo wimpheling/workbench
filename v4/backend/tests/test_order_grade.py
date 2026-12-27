@@ -12,19 +12,20 @@ import pytest
 from enclosure_v4 import fea, mujoco_sim
 from enclosure_v4.airflow import run_airflow
 from enclosure_v4.catalog import PANELS
+from enclosure_v4.compiler import compile_variant
 from enclosure_v4.exports import export_fabrication_guide_md, export_fixings_csv, export_panels_dxf
 from enclosure_v4.geometry_checks import audit
-from enclosure_v4.order_gate import worst_bite
+from enclosure_v4.order_gate import left_reach_mm, worst_bite
 from enclosure_v4.schema import DesignGraph, VariantEvaluation, VariantSpec
 from enclosure_v4.scoring import evaluate_variant
 from enclosure_v4.variants import get_preset_by_id
 
-SLIDING = "hybrid-3060-sliding"
+ORDERABLE = "hybrid-3060-hinged"
 
 
 @pytest.fixture(scope="module")
 def ev() -> VariantEvaluation:
-    return evaluate_variant(get_preset_by_id(SLIDING))
+    return evaluate_variant(get_preset_by_id(ORDERABLE))
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +51,7 @@ def test_passes_digitally_but_waits_for_measurements(ev: VariantEvaluation) -> N
 def test_measurements_open_or_block_the_gate(ev: VariantEvaluation) -> None:
     assert ev.order is not None
     good = {m.id: m.design_value for m in ev.order.measurements}
-    spec = get_preset_by_id(SLIDING)
+    spec = get_preset_by_id(ORDERABLE)
     ready = evaluate_variant(spec.model_copy(update={"measurements": good}))
     assert ready.order is not None and ready.order.ready_to_order
     tall = evaluate_variant(spec.model_copy(update={"measurements": {**good, "machine_height_mm": 850.0}}))
@@ -69,19 +70,43 @@ def test_concepts_can_never_be_ordered() -> None:
 
 def test_geometry_audit_catches_broken_parts(design: DesignGraph) -> None:
     clean = audit(design)
-    assert not any((clean.static_collisions, clean.swept_collisions, clean.machine_conflicts, clean.unseated, clean.unfixed, clean.unsupported))
+    assert not any((clean.static_collisions, clean.swept_collisions, clean.machine_conflicts, clean.unseated, clean.unfixed, clean.unsupported, clean.unmounted))
     assert audit(moved(design, "wall-left-front", (3.0, 0.0, 0.0))).static_collisions
-    # A bracket on the wall face that a sliding door has to pass.
-    assert audit(moved(design, "left-rear-track-bracket-0", (0.0, 0.0, -60.0))).swept_collisions
-    assert audit(moved(design, "elec-stop-cradle", (300.0, 300.0, 0.0))).machine_conflicts
+    # The E-stop holder left in the path of the open left door.
+    assert audit(moved(design, "elec-stop-cradle", (-350.0, -500.0, 0.0))).swept_collisions
+    assert audit(moved(design, "elec-stop-cradle", (300.0, -400.0, 0.0))).machine_conflicts
     heel = [c.model_copy(update={"heel_mm": (c.heel_mm[0], c.heel_mm[1], c.heel_mm[2] + 4.0)}) if c.id == "hw-post-fl-b" else c
             for c in design.connectors]
     assert audit(design.model_copy(update={"connectors": heel})).unseated
     long = [f.model_copy(update={"screw_length_mm": 25.0}) if f.id == "fix-roof-panel-0-0" else f for f in design.fixings]
     assert audit(design.model_copy(update={"fixings": long})).unfixed
-    off = [f.model_copy(update={"points_mm": [(x + 9.0, y, z) for x, y, z in f.points_mm]}) if f.id == "fix-trim-back-right-mid" else f
+    off = [f.model_copy(update={"points_mm": [(x + 9.0, y, z) for x, y, z in f.points_mm]}) if f.id == "fix-hatch" else f
            for f in design.fixings]
     assert audit(design.model_copy(update={"fixings": off})).unsupported
+
+
+def test_floating_parts_are_caught(design: DesignGraph) -> None:
+    """The E-stop holder once hung in mid-air off a corner while every check passed."""
+    for part, delta in (("elec-stop-cradle", (0.0, 5.0, 0.0)), ("elec-stop-cradle", (-190.0, -2000.0, 0.0)),
+                        ("airflow-inlet-g4-cassette", (-33.0, 0.0, 0.0)), ("front-left-handle", (0.0, -5.0, 0.0))):
+        assert any(part in issue for issue in audit(moved(design, part, delta)).unmounted), part
+    bare = design.model_copy(update={"mounts": [m for m in design.mounts if m.part_id != "elec-shapeoko-controller"]})
+    assert any("elec-shapeoko-controller" in i for i in audit(bare).unmounted)
+
+
+def test_estop_and_controller_are_outside_the_back_wall(design: DesignGraph) -> None:
+    by_id = {p.id: p for p in design.visual_parts}
+    wall = by_id["wall-back-left"]
+    for pid in ("elec-stop-cradle", "elec-shapeoko-controller"):
+        p = by_id[pid]
+        assert p.center_mm[1] - p.size_mm[1] / 2 >= wall.center_mm[1] + wall.size_mm[1] / 2
+    assert by_id["elec-stop-cradle"].center_mm[0] < 200
+
+
+def test_left_door_needs_its_aisle() -> None:
+    spec = get_preset_by_id(ORDERABLE)
+    tight = compile_variant(spec.model_copy(update={"dimensions": spec.dimensions.model_copy(update={"left_wall_clearance_mm": 720.0})}))
+    assert tight.variant.dimensions.left_wall_clearance_mm - left_reach_mm(tight) < 50.0
 
 
 def test_every_joint_has_real_connectors(design: DesignGraph) -> None:
@@ -105,7 +130,9 @@ def test_exports_carry_every_hole(ev: VariantEvaluation) -> None:
     holes = [e for e in doc.modelspace().query("CIRCLE") if e.dxf.layer == "FIXING_HOLES"]
     rows = list(csv.DictReader(io.StringIO(export_fixings_csv(ev))))
     through = [r for r in rows if r["kind"] == "screw" and r["item"] != "HINGE-BOLT-M8"]
-    assert len(holes) == len(through)
+    # The controller board's four holes appear on both the board and the wall.
+    bolts = sum(len(m.points_mm) * (2 if m.part_id == "elec-controller-board" else 1) for m in ev.design.mounts if m.kind == "bolt" and m.hole_mm)
+    assert len(holes) == len(through) + bolts
 
 
 def test_panes_hold_and_the_old_cut_size_would_not(ev: VariantEvaluation) -> None:
@@ -144,17 +171,12 @@ def test_frame_load_cases_balance(ev: VariantEvaluation) -> None:
     assert rack.base_shear_n == pytest.approx(math.hypot(106, 106), rel=1e-3)
 
 
-def test_sliding_door_against_hand_statics(design: DesignGraph) -> None:
-    door, trk = design.doors[2], design.sliding_tracks[0]
-    base = mujoco_sim._run_hung_door(door, trk, roll_n=1.6, seal_n=8.0, guide_off=0.0)
-    lean = mujoco_sim._run_hung_door(door, trk, roll_n=1.6, seal_n=8.0, guide_off=0.0, lean_n=40.0)
-    weight = door.leaf_mass_kg * 9.81
-    assert base["roll_min"] < weight / 2 < base["roll_max"]
-    assert base["pct"] > 97 and base["steady"] == pytest.approx(9.6, abs=3.0)
-    # 40 N at the handle, 0.6 m below the track, against a guide 1.08 m below it: about 23 N.
-    assert 18 < lean["guide"] < 60
-    slam = mujoco_sim._run_hung_door(door, trk, roll_n=1.6, seal_n=0.0, guide_off=0.0, slam=True)
-    assert slam["stop"] > 50
+def test_vacuum_pull_against_hand_statics(ev: VariantEvaluation) -> None:
+    left = next(d for d in ev.design.doors if d.side == "left-rear")
+    t = next(t for t in ev.mujoco.door_tests if t.door_id == "left-rear")
+    p = run_airflow(ev.design).operating_pa
+    half = p * left.leaf_width_mm * left.leaf_height_mm / 1e6 / 2
+    assert t.vacuum_on_peak_force_n - t.peak_pull_force_n - mujoco_sim.MAGNET_N == pytest.approx(half, rel=0.05)
 
 
 def test_diverged_simulation_is_never_reported_as_a_result(design: DesignGraph, monkeypatch: pytest.MonkeyPatch) -> None:

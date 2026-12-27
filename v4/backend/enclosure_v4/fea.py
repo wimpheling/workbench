@@ -287,7 +287,7 @@ def _spread(pnl: PanelElement, xyz: np.ndarray) -> list[tuple[int, float]]:
     return [(int(i), float(n) / len(cells)) for i, n in zip(ids, counts, strict=True)]
 
 
-_DOOR_POST = {"front-left": "post-fl", "front-right": "post-fr", "left-rear": "post-rl", "back-right": "post-rr"}
+_DOOR_SIDES = ("front-left", "front-right", "left-rear", "back-right")
 
 
 def _door_support_nodes(design: DesignGraph, door: DoorMechanism, sys_nodes: dict[str, list[int]], xyz: np.ndarray) -> list[int]:
@@ -298,7 +298,9 @@ def _door_support_nodes(design: DesignGraph, door: DoorMechanism, sys_nodes: dic
         rail = [i for b, ns in sys_nodes.items() if b.startswith(pre) for i in ns]
         ax = 1 if door.side == "left-rear" else 0
         return [min(rail, key=lambda i: abs(xyz[i, ax] - (c[ax] + s * 0.3 * door.leaf_width_mm))) for s in (-1, 1)]
-    post = sys_nodes[_DOOR_POST[door.side]]
+    # The post the hinges are screwed to is the one nearest the pivot.
+    posts = [ns for b, ns in sys_nodes.items() if b.startswith("post-")]
+    post = min(posts, key=lambda ns: float(np.linalg.norm(xyz[ns[0], :2] - c[:2])))
     zs = door.hinge_z_stations_mm or [c[2] - door.leaf_height_mm * 0.4, c[2] + door.leaf_height_mm * 0.4]
     return [min(post, key=lambda i: abs(xyz[i, 2] - z)) for z in (min(zs), max(zs))]
 
@@ -351,7 +353,7 @@ def _assemble_frame_system(design: DesignGraph, scenario: Scenario) -> FrameSyst
     for pnl in design.panels:
         spec = PANELS[pnl.catalog_id]
         m_panel = pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2] / 1e9 * spec.density_kg_per_m3 * 1e-3
-        if pnl.assembly not in _DOOR_POST:
+        if pnl.assembly not in _DOOR_SIDES:
             for i, f in _spread(pnl, xyz):
                 for k in range(3):
                     M[6 * i + k, 6 * i + k] += f * m_panel
@@ -467,7 +469,7 @@ def _gravity_load_vector(design: DesignGraph, fs: FrameSystem) -> np.ndarray:
         F[seg.dofs[2]] -= 0.5 * w
         F[seg.dofs[8]] -= 0.5 * w
     for pnl in design.panels:
-        if pnl.assembly in _DOOR_POST:
+        if pnl.assembly in _DOOR_SIDES:
             continue
         spec = PANELS[pnl.catalog_id]
         w = pnl.size_mm[0] * pnl.size_mm[1] * pnl.size_mm[2] / 1e9 * spec.density_kg_per_m3 * 9.81
@@ -510,7 +512,7 @@ def _suction_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, pressure
     """Inward pressure on every roof, wall and door surface."""
     centre = fs.xyz.mean(axis=0)
     for pnl in design.panels:
-        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop")):
+        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop", "left-stop", "elec-")):
             continue
         k = "xyz".index(pnl.normal_axis)
         area = float(np.prod([pnl.size_mm[i] for i in range(3) if i != k])) / 1e6
@@ -638,7 +640,7 @@ def _compute_door_sag(
     joints_by_id = {j.id: j for j in design.joints}
 
     for d in design.doors:
-        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "sliding-exterior"):
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "lift-off-hatch", "sliding-exterior"):
             results.append(
                 DoorSagResult(
                     door_id=d.id,
@@ -816,7 +818,7 @@ def plate_large_deflection(
 def _compute_order_panel_flex(design: DesignGraph, suction_pa: float) -> list[PanelFlexResult]:
     out: list[PanelFlexResult] = []
     for pnl in design.panels:
-        if not (pnl.id.startswith(("roof-panel-", "wall-")) or pnl.id.endswith("-glazing")):
+        if not (pnl.id.startswith(("roof-panel-", "wall-", "hatch-")) or pnl.id.endswith("-glazing")):
             continue
         spec = PANELS[pnl.catalog_id]
         t, a, b = sorted(pnl.size_mm)

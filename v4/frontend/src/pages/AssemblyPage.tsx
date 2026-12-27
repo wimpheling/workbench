@@ -71,15 +71,15 @@ const ORDER_CHECKS: Record<number, string[]> = {
     "Put a 4 mm rigid pad under each table hold-down, then through-bolt it",
   ],
   4: [
-    "Check every cable reaches the roof controller before drilling",
-    "Mount the E-stop outside the front-left corner and test the reach",
-    "Fit the split grommet in the 50 mm cable hole",
+    "Bolt the E-stop holder outside the back wall, rear-left, and test the reach from where you work",
+    "Bolt the controller board on 10 mm spacers, then strap the case to it without drilling the case",
+    "Fit the split grommet in the 50 mm cable hole beside the middle post",
   ],
   5: [
     "Set 2.4 mm blocks on all four pane edges and tape both faces before closing each door frame",
-    "Hang the front doors on M8 countersunk screws with 6 mm gaps",
-    "Fit the front stop strips so the doors cannot be sucked inward",
-    "Slide both side doors through full travel before fitting the pile seals",
+    "Hang the front and left doors on M8 countersunk screws with 6 mm gaps",
+    "Fit the front and left stop strips so the doors cannot be sucked inward",
+    "Rest the rear hatch on its ledge and close it with six star knobs",
   ],
   6: [
     "Fit one 430 mm hose arm only, with 850 mm of hose hanging from its tip",
@@ -562,6 +562,7 @@ export default function AssemblyPage(props: AssemblyPageProps) {
         const isPct =
           d.mechanism === "lift-off-framed" ||
           d.mechanism === "lift-off-vhb" ||
+                d.mechanism === "lift-off-hatch" ||
           d.mechanism === "sliding-exterior";
         const maxVal = isPct ? 100 : d.open_angle_deg;
         const from = startAngles[d.id] ?? 0;

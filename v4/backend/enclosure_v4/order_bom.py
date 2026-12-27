@@ -63,7 +63,7 @@ def order_bom_lines(design: DesignGraph) -> list[BomLineItem]:
     lines.append(BomLineItem(
         catalog_id=h.catalog_id, name=h.name, category="hardware", supplier=h.supplier, product_code=h.product_code, quantity=n_hinge,
         unit="pcs", mass_kg=round(n_hinge * h.mass_kg, 2), unit_price_eur=h.unit_price_eur, total_price_eur=_times(h.unit_price_eur, n_hinge),
-        provenance=h.provenance, notes="Three per front leaf. No published load rating."))
+        provenance=h.provenance, notes="Three per hinged leaf. No published load rating."))
 
     qty: dict[str, float] = defaultdict(float)
     for f in design.fixings:
@@ -71,15 +71,8 @@ def order_bom_lines(design: DesignGraph) -> list[BomLineItem]:
     qty["SLOT8-M6X14-SET"] = 2 * n_cbr + anchors
     qty["SLOT8-M6X10-SET"] = 5 * n_cjp
     qty["TABLE-ANCHOR-SET"] = anchors
-    for t in design.sliding_tracks:
-        qty[f"SLIDING-TRACK-{t.product_code}"] += 1
-        qty["PILE-SEAL-M"] += t.seal_length_m
     for p in design.visual_parts:
-        if p.catalog_id == "TRACK-BRACKET-2528":
-            qty["TRACK-BRACKET-2528"] += 1
-        elif p.id.endswith("-guide-angle"):
-            qty["GUIDE-ANGLE-40"] += 1
-        elif p.catalog_id in ("DOOR-HANDLE-M443", "GN4470-CATCH", "RELIEF-MESH-60"):
+        if p.catalog_id in ("DOOR-HANDLE-M443", "GN4470-CATCH", "RELIEF-MESH-60"):
             qty[p.catalog_id] += 1
     qty["SETTING-BLOCKS"] = len(design.glazing)
     qty["GLAZING-TAPE-M"] = sum(4 * sum(g.cut_mm) for g in design.glazing) / 1000
@@ -106,7 +99,7 @@ def order_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
     trims = sum(c for k, c in n.items() if k.startswith("fix-trim-"))
     roof = sum(c for k, c in n.items() if k.startswith("fix-roof-"))
     anchors = sum(1 for p in design.visual_parts if p.id.startswith("hw-table-anchor-"))
-    frame = sum(1 for c in design.connectors if not c.id.startswith(("front-", "left-rear-", "back-right-")))
+    frame = sum(1 for c in design.connectors if not c.id.startswith(("front-", "left-rear-")))
     hexes = ["4 mm and 5 mm hex keys", "Torque driver, 5 Nm"]
     rows: list[tuple[str, int, int, list[str], str]] = [
         ("Bottom frame, squared and bolted to the table", 90, 2, [*hexes, "Tape measure", "6.5 mm drill"],
@@ -117,21 +110,21 @@ def order_assembly_steps(design: DesignGraph) -> list[AssemblyStep]:
          f"Fit the remaining frame hardware ({frame} brackets and plates in total). Each corner needs its CJP plate and its CBR brackets: "
          "one alone is soft out of plane. The roof beam uses eight brackets, four per end. Check diagonals before final torque."),
         ("Walls, opening trims and air inlet", 120, 1, [*hexes, "6.5 mm drill and countersink"],
-         f"Drill the sheets from panels.dxf and countersink the outer faces. Fit {walls} wall screws and {trims} trim screws, all flush: the sliding "
-         "doors run 5 mm in front of them. Fit the inlet maze, filter and the mesh on the 60 mm relief hole. Never filter or cover that hole."),
+         f"Drill the sheets from panels.dxf and countersink the outer faces. Fit {walls} wall screws and {trims} trim screws, all flush. "
+         "Fit the inlet maze, filter and the mesh on the 60 mm relief hole. Never filter or cover that hole."),
         ("Controller, E-stop and cables", 45, 1, [*hexes],
-         "The controller sits on the roof, rear left, and the E-stop outside the front-left corner, both out of the dust. "
-         "Check every cable reaches before drilling."),
-        ("Doors, front stops and sliding tracks", 240, 2, [*hexes, "Hacksaw", "2.4 mm setting blocks"],
-         "Build each door around its pane: tape both faces, set blocks on all four edges, then close the last rail. Hang the front doors on M8 "
-         "countersunk screws with a 6 mm gap, then fit the stop strips and magnetic catches. Cut each track to length, bolt its brackets through the "
-         "trim into the upper slot, fit the end stops, hang the door, then the floor guide. Slide the full travel before fitting seals."),
+         "Both go outside the back wall. Bolt the E-stop holder at the rear-left corner on 6 mm spacers. Bolt the controller board near the middle on "
+         "10 mm spacers, rest the case on its shelf and strap it. Do not drill the case. Run cables through the 50 mm hole beside the middle post."),
+        ("Doors, stops and rear hatch", 200, 2, [*hexes, "2.4 mm setting blocks"],
+         "Build each door around its pane: tape both faces, set blocks on all four edges, then close the last rail. Hang the front and left doors on M8 "
+         "countersunk screws with a 6 mm gap, then fit the stop strips and magnetic catches. Fit the hatch ledge, tape the back-right opening, rest the "
+         "hatch on the ledge and close it with six star knobs."),
         ("Roof sheets and hose arm", 90, 2, [*hexes, "64 mm hole saw"],
          f"Bolt the swivel plate under the roof beam and fit the single 430 mm arm. Leave 850 mm of hose hanging from its tip. Screw down both roof sheets "
          f"with {roof} screws: they brace the frame, so do not leave any out."),
         ("Commissioning", 60, 1, ["Tape measure", "Spring scale"],
-         "Push the front-left top corner with 150 N and measure drift: more than 1 mm means loose joints. Pull each sliding door with the spring scale: "
-         "expect under 20 N, 45 N at most. Jog the full travel with the vacuum off, then on, watching the hose."),
+         "Push the front-left top corner with 150 N and measure drift: more than 1 mm means loose joints. Open every door with the vacuum running and check the E-stop is in reach. "
+         "Jog the full travel with the vacuum off, then on, watching the hose."),
     ]
     return [AssemblyStep(step_number=i + 1, title=t, estimated_minutes=m, people_required=p, tools=tools, details=d)
             for i, (t, m, p, tools, d) in enumerate(rows)]

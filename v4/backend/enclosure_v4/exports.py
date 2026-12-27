@@ -13,7 +13,7 @@ from typing import Any
 
 import ezdxf as _ezdxf
 
-from .order_detail import panel_axes, panel_holes
+from .order_detail import mount_holes, panel_axes, panel_holes
 from .schema import ComparisonSummary, DesignGraph, VariantEvaluation, VariantSpec
 
 ezdxf: Any = _ezdxf
@@ -130,6 +130,9 @@ def export_fixings_csv(ev: VariantEvaluation) -> str:
     for f in ev.design.fixings:
         for pt in f.points_mm:
             w.writerow(["screw", f.id, f.fastener_catalog_id, *pt, f.clamps_part_id, " or ".join(f.into_part_ids)])
+    for m in ev.design.mounts:
+        for pt in m.points_mm:
+            w.writerow([m.kind, m.id, f"{m.hole_mm:g} mm hole" if m.hole_mm else "drill to suit", *(round(c, 1) for c in pt), m.part_id, m.host_part_id])
     return buf.getvalue()
 
 
@@ -187,6 +190,8 @@ def export_panels_dxf(ev: VariantEvaluation) -> bytes:
         holes = panel_holes(pnl, ev.design.fixings)
         for hu, hv, _ in holes:
             msp.add_circle((cursor_x + hu, cursor_y + hv), 3.25, dxfattribs={"layer": "FIXING_HOLES"})
+        for hu, hv, dia in mount_holes(pnl, ev.design.mounts):
+            msp.add_circle((cursor_x + hu, cursor_y + hv), dia / 2, dxfattribs={"layer": "FIXING_HOLES"})
         up = ""
         if ev.design.fixings:
             au, av = panel_axes(pnl)
@@ -194,7 +199,7 @@ def export_panels_dxf(ev: VariantEvaluation) -> bytes:
             towards = 1 if (au, av) in ((0, 1), (1, 2), (2, 0)) else -1
             up = f" | seen from the {'+' if towards > 0 else '-'}{'XYZ'[k]} side"
             if any("CSK" in f for _, _, f in holes):
-                up += " | countersink the outer face" if not pnl.id.startswith("front-stop") else " | countersink the inner face"
+                up += " | countersink the outer face" if not pnl.id.startswith(("front-stop", "left-stop")) else " | countersink the inner face"
         msp.add_text(
             f"{pnl.id} ({pnl.catalog_id}) {w:.1f}x{h:.1f}x{t:.1f}mm{up}",
             dxfattribs={"layer": "LABELS", "height": 22.0, "insert": (cursor_x + 20.0, cursor_y + h / 2.0)},
@@ -418,8 +423,8 @@ def export_fabrication_guide_md(ev: VariantEvaluation) -> str:
     if order and order.detail_level == "order":
         lines.extend(["", "## 5. Files in this pack", "",
                       "- `bom.csv`, `cutlist.csv`: quantities and cut sizes counted from the model.",
-                      "- `panels.dxf`: 1:1 sheet outlines, cutouts and every 6.5 mm screw hole. Labels say which side you are looking at.",
-                      "- `fixings.csv`: position, screw and target part of every fixing and bracket.",
+                      "- `panels.dxf`: 1:1 sheet outlines, cutouts and every screw hole (6.5 mm for M6, 5.5 mm for the rear mounts). Labels say which side you are looking at.",
+                      "- `fixings.csv`: position, screw and target part of every fixing, bracket and accessory mount.",
                       "- `assembly.step`: envelope blocks for layout only, not supplier geometry.",
                       "- `custom-parts/`: parts to machine or print.", ""])
         return "\n".join(lines)

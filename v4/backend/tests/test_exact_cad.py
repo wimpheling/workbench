@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 def test_connectors_seat_on_real_solids() -> None:
     from verify_exact_cad import verify
 
-    design = compile_variant(get_preset_by_id("hybrid-3060-sliding"))
+    design = compile_variant(get_preset_by_id("hybrid-3060-hinged"))
     assert verify(design)["failures"] == []
     # And it must notice a bracket that is 1 mm off.
     off = [p.model_copy(update={"center_mm": (p.center_mm[0], p.center_mm[1], p.center_mm[2] + 1.0)}) if p.id == "hw-post-fl-b" else p

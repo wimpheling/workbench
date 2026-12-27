@@ -26,6 +26,21 @@ def worst_bite(design: DesignGraph, fea: FeaReport) -> tuple[float, str]:
     return min(rows) if rows else (0.0, "none")
 
 
+PLUG_SPACE_MM = 70.0
+
+
+def rear_face_mm(design: DesignGraph) -> float:
+    w = next(p for p in design.panels if p.id == "wall-back-left")
+    return w.center_mm[1] + w.size_mm[1] / 2
+
+
+def left_reach_mm(design: DesignGraph) -> float:
+    """How far the left door reaches out from the wall face as it swings."""
+    d = next(d for d in design.doors if d.side == "left-rear")
+    wall = next(p for p in design.panels if p.id == "wall-left-front")
+    return d.leaf_width_mm + 3.0 + (wall.center_mm[0] - wall.size_mm[0] / 2) - d.hinge_pivot_mm[0]
+
+
 def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air: AirflowReport) -> list[InvariantResult]:
     out: list[InvariantResult] = []
 
@@ -45,7 +60,7 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
     none_of("ORD-02", "geometry", "Every sheet and hinge is screwed to a frame slot", clr.fixing_issues,
             f"{sum(len(f.points_mm) for f in design.fixings)} screws land on slot centrelines, grip the nut and keep 10 mm of edge.")
     none_of("ORD-03", "geometry", "Doors move through full travel without hitting anything", clr.swept_collisions,
-            "All four doors sweep clear.")
+            "All three hinged doors and the rear hatch move clear.")
     none_of("ORD-04", "geometry", "Machine travel envelope is clear of every part", clr.machine_conflicts,
             "Nothing enters the assumed machine travel envelope.", "assumed")
     bite, pane = worst_bite(design, fea)
@@ -54,31 +69,22 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
     need = max((g.thermal_growth_need_mm - g.edge_gap_mm for g in design.glazing), default=99.0)
     check("ORD-06", "geometry", "hard", "Polycarbonate can expand without jamming in the frame", need, 0.0, "mm short", "<=",
           "datasheet-estimate", f"Edge gap exceeds worst expansion by {-need:.1f} mm.")
-    leaf = {d.id: d for d in design.doors}
-    use = max((leaf[t.door_id].leaf_mass_kg / t.rated_door_kg * 100 for t in design.sliding_tracks), default=999.0)
-    check("ORD-07", "mounting", "hard", "Sliding door weight against track rating", use, 60.0, "%", "<=", "verified-spec",
-          f"Heaviest door uses {use:.0f}% of the 40 kg rating.")
-    span = max((t.fixing_spacing_mm for t in design.sliding_tracks), default=999.0)
-    check("ORD-08", "mounting", "hard", "Track bracket spacing (maker drills every 440 mm)", span, 440.0, "mm", "<=", "verified-spec",
-          f"Widest bracket spacing {span:.0f} mm.")
-    short = max((t.required_travel_mm - t.travel_mm for t in design.sliding_tracks), default=999.0)
-    check("ORD-09", "geometry", "hard", "Sliding doors clear the whole opening", short, 0.0, "mm short", "<=", "verified-spec",
-          "Both doors open fully past the opening." if short <= 0 else f"Door stops {short:.0f} mm short.")
-    lap = min((min(t.top_overlap_mm, t.bottom_overlap_mm, t.side_overlap_mm) for t in design.sliding_tracks), default=0.0)
-    check("ORD-10", "geometry", "hard", "Closed sliding doors overlap the opening on all sides", lap, 10.0, "mm", ">=", "verified-spec",
-          f"Smallest overlap {lap:.0f} mm.")
-    slide = [t for t in mj.door_tests if t.mechanism == "sliding-exterior"]
-    lift = min((t.roller_load_min_n for t in slide), default=0.0)
-    check("DYN-04", "dynamics", "hard", "Both rollers stay loaded through every sliding case", lift, 5.0, "N", ">=", "assumed",
-          f"Lightest roller load {lift:.0f} N, so the door never lifts or racks off its track.")
-    bad = max((t.adverse_peak_force_n for t in slide), default=0.0)
-    check("DYN-05", "dynamics", "hard", "Sliding force with worst-class rollers, stiff seals and a 1 mm guide error", bad, 45.0, "N", "<=",
-          "assumed", f"Peak pull {bad:.0f} N.")
-    vac = max((t.vacuum_on_peak_force_n for t in slide), default=0.0)
-    check("DYN-06", "dynamics", "advisory", "Sliding force with the vacuum running", vac, 45.0, "N", "<=", "assumed", f"Peak pull {vac:.0f} N.")
-    gl = max((t.guide_lateral_peak_n for t in slide), default=0.0)
-    check("DYN-07", "dynamics", "hard", "Floor guide load when the handle is pulled outward", gl, 150.0, "N", "<=", "assumed",
-          f"Guide sees {gl:.0f} N with a 40 N outward pull.")
+    none_of("ORD-07", "mounting", "Every part is held by something real", clr.mounting_issues,
+            f"All {len(design.visual_parts)} parts trace back to the frame, and {len(design.mounts)} accessories have declared fixings.")
+    dims = design.variant.dimensions
+    left = next(d for d in design.doors if d.side == "left-rear")
+    spare = dims.left_wall_clearance_mm - left_reach_mm(design)
+    check("ORD-08", "geometry", "hard", "Open left door leaves room in the aisle", spare, 50.0, "mm", ">=", "assumed",
+          f"The open {left.leaf_width_mm:.0f} mm door leaves {spare:.0f} mm of the {dims.left_wall_clearance_mm:.0f} mm aisle.")
+    deep = max(p.center_mm[1] + p.size_mm[1] / 2 for p in design.visual_parts if p.id.startswith("elec-")) - rear_face_mm(design)
+    check("ORD-09", "geometry", "hard", "Controller, plugs and hand space fit behind the enclosure", dims.rear_wall_clearance_mm - deep - PLUG_SPACE_MM,
+          0.0, "mm", ">=", "assumed", f"Controller stands {deep:.0f} mm off the wall; {PLUG_SPACE_MM:.0f} mm is kept for plugs.")
+    hatch = next(d for d in design.doors if d.mechanism == "lift-off-hatch")
+    check("ORD-10", "mounting", "hard", "Rear hatch is light enough for one person", hatch.leaf_mass_kg, 10.0, "kg", "<=", "datasheet-estimate",
+          f"Hatch weighs {hatch.leaf_mass_kg:.1f} kg and rests on a ledge while the knobs go in.")
+    vac = max((t.vacuum_on_peak_force_n for t in mj.door_tests), default=0.0)
+    check("DYN-04", "dynamics", "advisory", "Pull to open a hinged door with the vacuum running", vac, 90.0, "N", "<=", "assumed",
+          f"Peak pull {vac:.0f} N against suction and the magnetic catch.")
     fast = max(lc.panel_fastener_utilization for lc in fea.load_cases)
     check("STR-08", "structure", "hard", "Most loaded panel screw against joint slip", fast * 100, SCREW_SLIP_MIN * 100, "%", "<=", "assumed",
           f"Worst screw carries {fast*100:.0f}% of an assumed 450 N slip load.")
@@ -122,12 +128,13 @@ def measurement_items(design: DesignGraph, mj: MujocoReport) -> list[Measurement
         ("table_width_mm", "Table top width", "Left to right, clear flat surface.", "mm", dims.width_mm + 60, dims.width_mm + 60, None, ["width cuts"]),
         ("table_depth_mm", "Table top depth", "Front to back. The enclosure grew 100 mm in depth.", "mm",
          dims.depth_mm + 60, dims.depth_mm + 60, None, ["depth cuts"]),
-        ("left_clearance_mm", "Free space left of the table", "Door handle and track stand proud of the wall.", "mm",
-         dims.left_wall_clearance_mm, 150.0, None, ["sliding doors"]),
-        ("rear_clearance_mm", "Free space behind the table", "The rear sliding door, track and hose elbow need this.", "mm",
-         dims.rear_wall_clearance_mm, 150.0, None, ["sliding doors"]),
+        ("left_clearance_mm", "Free space left of the enclosure", "From the enclosure's left face to the nearest obstacle. The hinged door swings here.", "mm",
+         dims.left_wall_clearance_mm, left_reach_mm(design) + 50.0, None, ["left door width"]),
+        ("rear_clearance_mm", "Free space behind the enclosure", "From where the back wall will be. The enclosure is 100 mm deeper than before.", "mm",
+         dims.rear_wall_clearance_mm, 300.0, None, ["controller position", "rear hatch"]),
+        ("pendant_width_mm", "E-stop pendant width", "Widest point of the pendant body. It must also be under 35 mm thick to fit the holder.", "mm", 100.0, None, 104.0, ["printed E-stop holder"]),
         ("controller_cable_reach_mm", "Shortest controller cable, free length",
-         "From the machine's cable exit to the plug. The controller now sits on the roof, rear left.", "mm", 2000.0, 2000.0, None, ["controller mount"]),
+         "From the machine's cable exit to the plug. The controller sits outside the back wall, near the middle.", "mm", 2000.0, 2000.0, None, ["controller mount"]),
     ]
     out: list[MeasurementItem] = []
     for cid, title, how, unit, design_v, lo, hi, blocks in rows:
@@ -142,8 +149,8 @@ def measurement_items(design: DesignGraph, mj: MujocoReport) -> list[Measurement
 PHYSICAL_ONLY = [
     "Bracket stiffness and slip: build one CBR3030 + CJP3030L corner and load it before trusting the drift figures.",
     "GN 237 hinge strength: the maker publishes no load rating.",
-    "Mantion MA40B is sold for timber doors: check its plate screws suit the 30 mm door rail before cutting track.",
-    "Seal drag and seam leakage: both are assumed and set how the sliding doors feel.",
+    "Seam leakage: assumed; it sets how hard the doors pull shut.",
+    "E-stop reach: stand where you work and check you can hit it with every door open.",
     "Noise and dust escape: not simulated.",
     "60x60 roof beam: section properties are catalogue estimates; confirm the profile Reiman supplies.",
 ]

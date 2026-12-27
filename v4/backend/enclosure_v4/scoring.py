@@ -525,6 +525,8 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
         notes.append(f"Tool-free roof access in ~{roof_remove_s:.0f} s ({roof_fasteners} latches).")
     if variant.side_access == "bifold-printed-track":
         notes.append("Printed bifold tracks add ~300 parts, M4 steel tapping, and tight alignment tolerances.")
+    elif variant.side_access == "left-hinged-rear-hatch":
+        notes.append("One hinged left door needs about 720 mm of aisle; the rear hatch lifts off for the air filter.")
     elif variant.side_access == "sliding-exterior":
         notes.append("Exterior 1D sliding doors need ~45 mm projection (zero swing clearance, zero lifting, zero Lexan holes).")
     elif variant.side_access == "lift-off-framed":

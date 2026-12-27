@@ -611,10 +611,13 @@ export default function Viewport3D(props: Viewport3DProps) {
           piv.primary.position.set(pBase.x, pBase.y + liftUp, pBase.z - offset);
         }
         piv.primary.rotation.y = 0;
+      } else if (d.mechanism === "lift-off-hatch") {
+        // Straight out behind the enclosure once the knobs are undone.
+        piv.primary.position.set(pBase.x, pBase.y, pBase.z - Math.min(1, deg / 100) * 0.36);
+        piv.primary.rotation.y = 0;
       } else if (d.mechanism === "sliding-exterior") {
         const frac = Math.min(1, deg / 100);
-        const track = props.evaluation.design.sliding_tracks?.find((t) => t.door_id === d.id);
-        const travel = ((track?.travel_mm ?? d.leaf_width_mm * 0.96) / 1000) * frac;
+        const travel = ((d.leaf_width_mm * 0.96) / 1000) * frac;
         if (d.side === "left-rear") {
           // Slide forward (-Y engineering = +Z Three.js) cleanly over wall-left-front
           piv.primary.position.set(pBase.x, pBase.y, pBase.z + travel);

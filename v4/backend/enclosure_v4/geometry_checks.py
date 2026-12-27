@@ -22,9 +22,10 @@ from .order_detail import (
     CJP_T,
     PANE_BITE,
     euler_matrix,
+    mount_holes,
     panel_holes,
 )
-from .schema import ConnectorSpec, DesignGraph, DoorMechanism, VisualPart
+from .schema import ConnectorSpec, DesignGraph, VisualPart
 
 TOL = 0.05
 Box = tuple[np.ndarray, np.ndarray]
@@ -81,9 +82,12 @@ class GeometryAudit:
     unseated: list[str]
     unfixed: list[str]
     unsupported: list[str]
+    unmounted: list[str]
 
 
-def _excused(a: VisualPart, b: VisualPart, o: np.ndarray) -> bool:
+def _excused(a: VisualPart, b: VisualPart, o: np.ndarray, in_hole: set[frozenset[str]]) -> bool:
+    if frozenset((a.id, b.id)) in in_hole:
+        return True
     for p, q in ((a, b), (b, a)):
         if p.category == "glazing" and q.category == "extrusion" and p.motion_group == q.motion_group:
             if sorted(o)[1] <= PANE_BITE + TOL:
@@ -110,13 +114,11 @@ def _poly_depth(p: np.ndarray, q: np.ndarray) -> float:
     return best
 
 
-def slide_vector(door: DoorMechanism, travel: float) -> np.ndarray:
-    return np.array((0.0, -travel, 0.0)) if door.side == "left-rear" else np.array((-travel, 0.0, 0.0))
+LIFT_OFF_MM = 60.0  # knobs clear, then the sheet can go anywhere
 
 
 def swept_collisions(design: DesignGraph, conns: dict[str, ConnectorSpec], steps: int = 40, tol: float = 0.5) -> list[str]:
     phys = [p for p in design.visual_parts if p.category != "reference"]
-    travel = {t.door_id: t.travel_mm for t in design.sliding_tracks}
     boxes = {p.id: part_boxes(p, conns) for p in phys}
     found: dict[tuple[str, str], str] = {}
     for d in design.doors:
@@ -125,15 +127,15 @@ def swept_collisions(design: DesignGraph, conns: dict[str, ConnectorSpec], steps
         # The left leaf opens second, so the right one is already out of its way.
         fixed = [p for p in phys if p.motion_group != mg and not (d.side == "front-left" and p.motion_group == "front-right-a")
                  and not p.id.startswith((f"{d.id}-hinge-", f"{d.id}-mag-catch"))]
-        if d.mechanism == "sliding-exterior":
-            v = slide_vector(d, travel[d.id])
+        if d.mechanism == "lift-off-hatch":
+            v = np.array((0.0, LIFT_OFF_MM, 0.0))
             for p in moving:
                 for q in fixed:
                     for a in boxes[p.id]:
                         # Straight-line travel sweeps an exact box.
                         sweep = (np.minimum(a[0], a[0] + v), np.maximum(a[1], a[1] + v))
                         if any(float(_overlap(sweep, b).min()) > tol for b in boxes[q.id]):
-                            found.setdefault((p.id, q.id), f"{p.id} hits {q.id} while sliding")
+                            found.setdefault((p.id, q.id), f"{p.id} hits {q.id} while lifting off")
             continue
         piv = np.array(d.hinge_pivot_mm[:2])
         reach = max(float(np.hypot(*(np.maximum(np.abs(a[0][:2] - piv), np.abs(a[1][:2] - piv))))) for p in moving for a in boxes[p.id])
@@ -173,6 +175,9 @@ def fixing_geometry(design: DesignGraph) -> list[str]:
             e = min(u, su - u, v, sv - v)
             if e < MIN_HOLE_EDGE:
                 out.append(f"{p.id}: hole ({u}, {v}) only {e:.1f} mm from the edge")
+        for u, v, _ in mount_holes(p, design.mounts):
+            if min(u, su - u, v, sv - v) < MIN_HOLE_EDGE:
+                out.append(f"{p.id}: mounting hole ({u}, {v}) too close to the edge")
     return out
 
 
@@ -246,18 +251,75 @@ def _on_slot(part: VisualPart, pt: tuple[float, float, float]) -> bool:
     return hits >= 1
 
 
+CONTACT_MM = 0.6  # paint and flatness gap
+
+
+def mounting_issues(design: DesignGraph, boxes: dict[str, list[Box]]) -> list[str]:
+    """Every part must be held: accessories by a declared mount, everything else by an unbroken chain to the frame."""
+    out: list[str] = []
+    by_id = {p.id: p for p in design.visual_parts}
+    good: list[tuple[str, str]] = []
+    mounted = {m.part_id for m in design.mounts}
+    out += [f"{p.id}: no mount" for p in design.visual_parts if p.assembly == "rear-electrical" and p.id not in mounted]
+    for m in design.mounts:
+        part, host = by_id.get(m.part_id), by_id.get(m.host_part_id)
+        if part is None or host is None:
+            out.append(f"{m.id}: part or host missing")
+            continue
+        (a0, a1), (b0, b1) = boxes[part.id][0], boxes[host.id][0]
+        k = int(np.argmin(host.size_mm))
+        gap = float(max(a0[k] - b1[k], b0[k] - a1[k]))
+        if (gap > 0) if m.kind == "hole-fit" else abs(gap - m.standoff_mm) > CONTACT_MM:
+            out.append(f"{part.id}: {gap:.1f} mm from {host.id}, mount allows {m.standoff_mm:.0f}")
+            continue
+        edge = 4.0 if m.kind == "wood-screw" else 8.0
+        inside = all(max(a0[i], b0[i]) + edge <= pt[i] <= min(a1[i], b1[i]) - edge for pt in m.points_mm for i in range(3) if i != k)
+        if not inside or (len(m.points_mm) < 2 and m.kind != "hole-fit"):
+            out.append(f"{m.id}: fixing points miss the part or its host")
+            continue
+        good.append((part.id, host.id))
+    # Chain to the frame: touching parts, screwed parts and mounted parts.
+    link: dict[str, set[str]] = {i: set() for i in boxes}
+    for a, b in good:
+        link[a].add(b)
+        link[b].add(a)
+    for f in design.fixings:
+        for pid in f.into_part_ids:
+            if f.clamps_part_id in link and pid in link:
+                link[f.clamps_part_id].add(pid)
+                link[pid].add(f.clamps_part_id)
+    for i in boxes:  # M6x45 through the table top joins each hold-down to its spreader plate
+        a = i.replace("spreader", "anchor")
+        if i.startswith("hw-table-spreader-") and a in link:
+            link[i].add(a)
+            link[a].add(i)
+    ids = list(boxes)
+    flat = [(i, b) for i in ids if i not in mounted for b in boxes[i]]
+    lo, hi = np.array([b[0] for _, b in flat]), np.array([b[1] for _, b in flat])
+    for n, (i, b) in enumerate(flat):
+        near = np.flatnonzero((np.minimum(hi, b[1]) - np.maximum(lo, b[0])).min(axis=1) >= -CONTACT_MM)
+        link[i].update(flat[q][0] for q in near if q != n)
+    seen, todo = {"rail-front-bot"}, ["rail-front-bot"]
+    while todo:
+        new = link[todo.pop()] - seen
+        seen |= new
+        todo += new
+    return out + [f"{i}: not attached to anything" for i in ids if i not in seen]
+
+
 def audit(design: DesignGraph) -> GeometryAudit:
     conns = {c.id: c for c in design.connectors}
     by_id = {p.id: p for p in design.visual_parts}
     phys = [p for p in design.visual_parts if p.category != "reference"]
     boxes = {p.id: part_boxes(p, conns) for p in phys}
+    in_hole = {frozenset((m.part_id, m.host_part_id)) for m in design.mounts if m.kind == "hole-fit"}
     static: list[str] = []
     for i, a in enumerate(phys):
         for b in phys[i + 1:]:
             for ba in boxes[a.id]:
                 for bb in boxes[b.id]:
                     o = _overlap(ba, bb)
-                    if float(o.min()) > TOL and not _excused(a, b, o):
+                    if float(o.min()) > TOL and not _excused(a, b, o, in_hole):
                         static.append(f"{a.id} <-> {b.id} ({o[0]:.1f}x{o[1]:.1f}x{o[2]:.1f} mm)")
                         break
                 else:
@@ -276,7 +338,7 @@ def audit(design: DesignGraph) -> GeometryAudit:
         if p.id.endswith("-glazing"):
             if not any(g.panel_id == p.id and g.nominal_bite_mm > 0 for g in design.glazing):
                 unfixed.append(f"{p.id}: no slot engagement")
-        elif p.id not in fixed_parts:
+        elif p.id not in fixed_parts and not any(m.part_id == p.id for m in design.mounts):
             unfixed.append(f"{p.id}: no fixings")
     for d in design.doors:
         if d.mechanism == "swing" and f"{d.id}-hinges" not in fixed_parts:
@@ -285,4 +347,5 @@ def audit(design: DesignGraph) -> GeometryAudit:
         f"{f.id} @ {pt}" for f in design.fixings for pt in f.points_mm
         if not any(pid in by_id and _on_slot(by_id[pid], pt) for pid in f.into_part_ids)
     ]
-    return GeometryAudit(static, swept_collisions(design, conns), machine_conflicts(design), unseated, unfixed + fixing_geometry(design), unsupported)
+    return GeometryAudit(static, swept_collisions(design, conns), machine_conflicts(design), unseated, unfixed + fixing_geometry(design), unsupported,
+                         mounting_issues(design, boxes))

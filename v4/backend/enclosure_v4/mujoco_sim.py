@@ -27,7 +27,6 @@ from .schema import (
     HoseDynamicTest,
     MujocoReport,
     PhysicsFrame,
-    SlidingTrackSpec,
     StabilityTest,
 )
 
@@ -50,6 +49,9 @@ def _equality_force(data: Any, eq_id: int) -> np.ndarray:
     rows = (data.efc_type[: data.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (data.efc_id[: data.nefc] == eq_id)
     f = data.efc_force[: data.nefc][rows]
     return np.asarray(f[:3]) if len(f) >= 3 else np.zeros(3)
+
+
+MAGNET_N = 40.0  # GN 4470 class holding force with rubber-faced contact, assumed
 
 
 def _sim_swing_door(
@@ -304,7 +306,7 @@ def _sim_stability(design: DesignGraph) -> StabilityTest:
 
     shift_x, shift_y = 0.0, 0.0
     for d in design.doors:
-        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "sliding-exterior"):
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "lift-off-hatch", "sliding-exterior"):
             continue
         dm = d.leaf_mass_kg + d.secondary_mass_kg
         arm = d.leaf_width_mm / 2000.0
@@ -572,151 +574,6 @@ def _sim_hose_routing(design: DesignGraph) -> HoseDynamicTest:
     )
 
 
-SEAL_DRAG_N_PER_M = 2.0  # pile seal at light compression, assumed
-SEAL_MU = 0.35
-
-
-def _run_hung_door(
-    door: DoorMechanism, trk: SlidingTrackSpec, *, roll_n: float, seal_n: float, guide_off: float, slam: bool = False, lean_n: float = 0.0
-) -> dict[str, Any]:
-    """3D top-hung door: s along the wall, n outward, z up; origin at the closed leaf centre.
-
-    Two trolleys run in the track and carry the leaf through pivots, so it can swing, yaw
-    and rack. A 6 mm guide tab works inside the 8.3 mm bottom slot with real contact.
-    """
-    w, h, mass = door.leaf_width_mm / 1000, door.leaf_height_mm / 1000, door.leaf_mass_kg
-    half = trk.roller_spacing_mm / 2000
-    travel = trk.travel_mm / 1000
-    top = h / 2 + 0.0385  # pivot at mid-track height
-    guide_s = -w / 2 + 0.0215  # tab centre relative to the closed leaf centre
-    hz = h / 2 + 0.0225 - trk.handle_below_track_mm / 1000
-    hn = trk.handle_out_of_plane_mm / 1000
-    eng = trk.guide_engagement_mm / 1000
-    slot, tab = 0.0083, 0.006
-    model = mujoco.MjModel.from_xml_string(f"""
-    <mujoco><compiler angle="radian"/><option timestep="0.001" gravity="0 0 -9.81" integrator="implicitfast"/>
-      <worldbody>
-        <geom name="tab" type="box" size="0.02 {tab/2} {eng/2 + 0.004}" pos="{guide_s} {guide_off} {-h/2 + eng/2 - 0.004}"
-              contype="2" conaffinity="1" friction="0.25" solref="0.004 1"/>
-        <body name="t0" pos="{-half} 0 {top}"><joint name="t0" type="slide" axis="1 0 0" frictionloss="{roll_n/2}" damping="1.0"/>
-          <geom type="sphere" size="0.012" mass="0.06" contype="0" conaffinity="0"/><site name="t0"/></body>
-        <body name="t1" pos="{half} 0 {top}"><joint name="t1" type="slide" axis="1 0 0" frictionloss="{roll_n/2}" damping="1.0"/>
-          <geom type="sphere" size="0.012" mass="0.06" contype="0" conaffinity="0"/><site name="t1"/></body>
-        <body name="door"><freejoint/>
-          <inertial pos="0 0 0" mass="{mass}" diaginertia="{mass*h*h/9} {mass*(w*w+h*h)/9} {mass*w*w/9}"/>
-          <site name="d0" pos="{-half} 0 {top}"/><site name="d1" pos="{half} 0 {top}"/>
-          <geom type="box" size="{w/2} 0.0055 0.005" pos="0 {slot/2 + 0.0055} {-h/2 + 0.005}" mass="0" contype="1" conaffinity="2" friction="0.25" solref="0.004 1"/>
-          <geom type="box" size="{w/2} 0.0055 0.005" pos="0 {-slot/2 - 0.0055} {-h/2 + 0.005}" mass="0" contype="1" conaffinity="2" friction="0.25" solref="0.004 1"/>
-        </body>
-      </worldbody>
-      <equality><connect name="c0" site1="t0" site2="d0" solref="0.004 1"/><connect name="c1" site1="t1" site2="d1" solref="0.004 1"/></equality>
-    </mujoco>""")
-    data = mujoco.MjData(model)
-    body = model.body("door").id
-    eqs = [model.equality("c0").id, model.equality("c1").id]
-    adr = int(model.joint("t0").qposadr[0])
-    for _ in range(300):
-        _step(model, data)
-    peak = 0.0
-    steady: list[float] = []
-    roll_min, roll_max = 1e9, 0.0
-    guides: list[float] = []
-    traj: list[tuple[float, float]] = []
-    forces: list[float] = []
-    dur = 2.5
-    n_steps = 3200 if not slam else 2500
-    stop_peak = 0.0
-    s_max = 0.0
-    swing = 0.0
-    if slam:
-        # Let go at a brisk walk-by push just before the open stop.
-        for q in (adr, adr + 1, adr + 2):
-            data.qpos[q] -= travel - 0.03
-        data.qvel[:] = 0.0
-        data.qvel[0] = data.qvel[1] = data.qvel[2] = -0.5
-    for i in range(n_steps):
-        t = i * model.opt.timestep
-        s, v = -float(data.qpos[adr]), -float(data.qvel[0])
-        frac = min(1.0, t / dur)
-        ref = travel * (3 * frac**2 - 2 * frac**3)
-        ref_v = travel * (6 * frac - 6 * frac**2) / dur
-        push = 0.0 if slam else float(np.clip(900.0 * (ref - s) + 120.0 * (ref_v - v), -120.0, 120.0))
-        # Seal drag opposes motion, smoothed through zero speed; it acts on the inner face.
-        drag = 0.0 if slam else seal_n * math.tanh(v / 0.01)
-        stop = max(0.0, 6.0e4 * (s - travel - 0.002) + 150.0 * v) if s > travel + 0.002 else 0.0
-        stop_peak = max(stop_peak, stop)
-        data.xfrc_applied[body, :] = 0.0
-        rot = data.xmat[body].reshape(3, 3)
-        for f_s, f_n, arm in ((push, lean_n * min(1.0, t / 0.4), (-w / 2 + 0.015, hn, hz)), (-drag, 0.0, (0.0, -0.015, 0.0))):
-            f = np.array((-f_s, f_n, 0.0))
-            data.xfrc_applied[body, :3] += f
-            data.xfrc_applied[body, 3:] += np.cross(rot @ np.array(arm), f)
-        # The end stop catches the leading trolley inside the track.
-        data.qfrc_applied[:] = 0.0
-        data.qfrc_applied[0] = stop
-        _step(model, data)
-        s_max = max(s_max, s)
-        fs = [_equality_force(data, e) for e in eqs]
-        if i > 50:
-            loads = [abs(float(f[2])) for f in fs]
-            # Sign from the balance: an unloading roller reads towards zero before it reverses.
-            roll_min, roll_max = min(roll_min, *loads), max(roll_max, *loads)
-        g = 0.0
-        for c in range(data.ncon):
-            cf = np.zeros(6)
-            mujoco.mj_contactForce(model, data, c, cf)
-            g += abs(float(cf[0]))
-        # Peaks are averaged over 50 ms below: sub-millisecond rattle depends on contact stiffness.
-        guides.append(g)
-        swing = max(swing, abs(float((data.xpos[body] + rot @ np.array((0.0, 0.0, -h / 2)))[1])) * 1000.0)
-        if i > 50:
-            peak = max(peak, abs(push))
-        if 0.3 < frac < 0.85:
-            steady.append(abs(push))
-        if i % 160 == 0:
-            traj.append((round(t, 3), round(100 * s / travel, 1)))
-            forces.append(round(abs(push), 2))
-    return {"pct": 100 * s_max / travel, "peak": peak, "steady": float(np.mean(steady)) if steady else 0.0, "roll_min": roll_min,
-            "roll_max": roll_max, "guide": float(np.convolve(guides, np.ones(50) / 50, "valid").max()), "swing": swing, "stop": stop_peak, "traj": traj, "forces": forces}
-
-
-def _sim_hung_door(
-    door: DoorMechanism, trk: SlidingTrackSpec, operating_pa: float
-) -> tuple[DoorDynamicTest, list[tuple[float, float]]]:
-    weight = door.leaf_mass_kg * 9.81
-    seal = SEAL_DRAG_N_PER_M * trk.seal_length_m
-    area = door.leaf_width_mm * door.leaf_height_mm / 1e6
-    try:
-        nom = _run_hung_door(door, trk, roll_n=0.02 * weight, seal_n=seal, guide_off=0.0)
-        # EN 1527 class limit for the running gear, doubled seal drag, guide set 1 mm off.
-        bad = _run_hung_door(door, trk, roll_n=10.0, seal_n=2 * seal, guide_off=0.001)
-        vac = _run_hung_door(door, trk, roll_n=0.02 * weight, seal_n=seal + SEAL_MU * operating_pa * area, guide_off=0.0)
-        # Someone pulls the handle outward with 40 N while sliding: only the guide resists.
-        lean = _run_hung_door(door, trk, roll_n=0.02 * weight, seal_n=seal, guide_off=0.0, lean_n=40.0)
-        slam = _run_hung_door(door, trk, roll_n=0.02 * weight, seal_n=0.0, guide_off=0.0, slam=True)
-    except SimulationDiverged as exc:
-        return DoorDynamicTest(
-            door_id=door.id, mechanism="sliding-exterior", target_angle_deg=100.0, achieved_angle_deg=0.0, peak_pull_force_n=0.0,
-            steady_pull_force_n=0.0, jammed=True, jam_risk_score=1.0, hinge_peak_reaction_n=0.0, solver_stable=False,
-            note=f"Simulation diverged ({exc}).",
-        ), []
-    pct = min(100.0, nom["pct"], bad["pct"], lean["pct"])
-    jammed = pct < 97.0
-    return DoorDynamicTest(
-        door_id=door.id, mechanism="sliding-exterior", target_angle_deg=100.0, achieved_angle_deg=round(pct, 1),
-        peak_pull_force_n=round(nom["peak"], 1), steady_pull_force_n=round(nom["steady"], 1),
-        misaligned_2mm_peak_force_n=round(bad["peak"], 1), adverse_peak_force_n=round(bad["peak"], 1),
-        vacuum_on_peak_force_n=round(vac["peak"], 1), roller_load_min_n=round(min(nom["roll_min"], bad["roll_min"], vac["roll_min"], lean["roll_min"]), 1),
-        roller_load_max_n=round(max(nom["roll_max"], bad["roll_max"], vac["roll_max"], lean["roll_max"]), 1),
-        bottom_swing_mm=round(lean["swing"], 1),
-        guide_lateral_peak_n=round(max(nom["guide"], bad["guide"], vac["guide"], lean["guide"]), 1), stop_impact_peak_n=round(slam["stop"], 1),
-        jammed=jammed, jam_risk_score=round(min(1.0, bad["peak"] / 45.0), 3), hinge_peak_reaction_n=round(slam["roll_max"], 1),
-        angle_trace_deg=[p for _, p in nom["traj"]], force_trace_n=nom["forces"],
-        note=(f"3D top-hung slide: {nom['peak']:.0f} N peak pull, {bad['peak']:.0f} N with worst-class rollers and stiff seals, "
-              f"{vac['peak']:.0f} N with the vacuum running."),
-    ), nom["traj"]
-
-
 def _sim_sliding_door(door: DoorMechanism) -> tuple[DoorDynamicTest, list[tuple[float, float]]]:
     """Simulate a 1D exterior V-wheel sliding door in MuJoCo (nominal + 2 mm rail misalignment)."""
     w = door.leaf_width_mm / 1000.0
@@ -809,10 +666,12 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport, operating_pa: float = 
 
     for d in design.doors:
         sag = sag_by_id[d.id]
-        if d.mechanism in ("lift-off-framed", "lift-off-vhb"):
+        if d.mechanism in ("lift-off-framed", "lift-off-vhb", "lift-off-hatch"):
             lift_n = round(d.leaf_mass_kg * 9.81, 1)
             label = (
-                "Alum-framed zero-drill lift-off"
+                "Plywood lift-off hatch"
+                if d.mechanism == "lift-off-hatch"
+                else "Alum-framed zero-drill lift-off"
                 if d.mechanism == "lift-off-framed"
                 else "3M VHB edge-pull zero-drill lift-off"
             )
@@ -833,8 +692,7 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport, operating_pa: float = 
             )
             door_trajs_a[d.id] = [(round(i * 0.1, 2), round((i / 19.0) * 100.0, 1)) for i in range(20)]
         elif d.mechanism == "sliding-exterior":
-            trk = next((t for t in design.sliding_tracks if t.door_id == d.id), None)
-            res, traj = _sim_hung_door(d, trk, operating_pa) if trk else _sim_sliding_door(d)
+            res, traj = _sim_sliding_door(d)
             door_tests.append(res)
             door_trajs_a[d.id] = traj
         elif d.mechanism == "bifold-track":
@@ -844,6 +702,9 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport, operating_pa: float = 
             door_trajs_b[d.id] = [(t, qb) for t, _, qb in traj]
         else:
             res, traj = _sim_swing_door(d, sag)
+            # Suction acts at mid-leaf, the hand at the free edge, plus the magnetic catch.
+            pull = operating_pa * d.leaf_width_mm * d.leaf_height_mm / 1e6 * (d.leaf_width_mm / 2) / (d.leaf_width_mm - 15)
+            res = res.model_copy(update={"vacuum_on_peak_force_n": round(res.peak_pull_force_n + pull + MAGNET_N, 1)})
             door_tests.append(res)
             door_trajs_a[d.id] = traj
 
@@ -875,7 +736,7 @@ def run_mujoco_suite(design: DesignGraph, fea: FeaReport, operating_pa: float = 
 
     any_jammed = any(dt.jammed for dt in door_tests)
     max_pull = max(
-        (dt.peak_pull_force_n for dt in door_tests if dt.mechanism not in ("lift-off-framed", "lift-off-vhb")),
+        (dt.peak_pull_force_n for dt in door_tests if dt.mechanism not in ("lift-off-framed", "lift-off-vhb", "lift-off-hatch")),
         default=0.0,
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)

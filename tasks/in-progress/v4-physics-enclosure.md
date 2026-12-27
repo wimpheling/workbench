@@ -67,6 +67,11 @@ declarative typed design schema into:
   now use one arm. `stiff-3030-gusset-swing` and `budget-plywood-hybrid` fail
   the hose check because their roof layout puts the pivot off-centre.
 
+- Owner review (v4.3): sliding doors rejected as costly and unfit, and the E-stop
+  and controller had to go back to V3's place outside the back wall. The
+  order-grade design is now `hybrid-3060-hinged`; the sliding variant is a
+  concept comparison. An attachment check now fails any part held by nothing.
+
 ## Implementation plan
 
 - [x] Set up dedicated `v4` branch, worktree, and task tracking
@@ -105,7 +110,10 @@ declarative typed design schema into:
   - [x] Cross-check with PyNite and supplier STEP solids; fail on solver resets
   - [x] Count the BOM from the model; export screw holes and a fixing schedule
   - [x] Add the measurement and order gate to the API and app
-- [ ] Enter the 12 real measurements and test one bracket corner before ordering
+- [x] Replace sliding doors with a hinged left door and rear hatch (`hybrid-3060-hinged`)
+  - [x] Return E-stop, controller and cable entry to the outside of the back wall
+  - [x] Add the attachment check and declared accessory mounts
+- [ ] Enter the 13 real measurements and test one bracket corner before ordering
 
 ## Open questions / blockers
 

@@ -41,7 +41,8 @@ export interface VariantSpec {
     | "swing-doors"
     | "lift-off-framed"
     | "lift-off-vhb"
-    | "sliding-exterior";
+    | "sliding-exterior"
+    | "left-hinged-rear-hatch";
   roof_style:
     | "one-piece-single-beam"
     | "two-panel-hinged"
@@ -103,6 +104,7 @@ export interface DoorMechanism {
     | "bifold-track"
     | "lift-off-framed"
     | "lift-off-vhb"
+    | "lift-off-hatch"
     | "sliding-exterior";
   hinge_pivot_mm: [number, number, number];
   open_angle_deg: number;
@@ -175,13 +177,6 @@ export interface GeometryClearanceReport {
   notes: string[];
 }
 
-export interface SlidingTrackSpec {
-  door_id: string;
-  product_code: string;
-  cut_length_mm: number;
-  travel_mm: number;
-}
-
 export interface MeasurementItem {
   id: string;
   title: string;
@@ -223,7 +218,6 @@ export interface DesignGraph {
   visual_parts: VisualPart[];
   hose: HoseRouteSpec;
   clearance: GeometryClearanceReport;
-  sliding_tracks?: SlidingTrackSpec[];
   total_mass_kg: number;
   center_of_mass_mm: [number, number, number];
 }

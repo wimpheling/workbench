@@ -26,6 +26,7 @@ SideAccessChoice = Literal[
     "lift-off-framed",
     "lift-off-vhb",
     "sliding-exterior",
+    "left-hinged-rear-hatch",
 ]
 RoofStyleChoice = Literal[
     "one-piece-single-beam",
@@ -68,6 +69,10 @@ class EnclosureDimensions(BaseModel):
     depth_mm: float = Field(default=1749.0, ge=1400.0, le=2400.0)
     height_mm: float = Field(default=1080.0, ge=700.0, le=1500.0)
     back_opening_width_mm: float = Field(default=750.0, ge=600.0, le=900.0)
+    left_opening_width_mm: float = Field(
+        default=712.0, ge=600.0, le=780.0,
+        description="Clear left opening; only used by left-hinged-rear-hatch.",
+    )
     machine_width_mm: float = Field(default=1600.0, ge=1000.0, le=2200.0)
     machine_depth_mm: float = Field(default=1600.0, ge=1000.0, le=2200.0)
     machine_obstacle_height_mm: float = Field(
@@ -124,7 +129,7 @@ class VariantSpec(BaseModel):
         default="concept",
         description=(
             "concept = comparison-only layout; order = real connector seating, fixings, glazing "
-            "bite, door stops and track hardware are modelled and gated."
+            "bite, door stops and accessory mounts are modelled and gated."
         ),
     )
 
@@ -137,7 +142,7 @@ class VariantSpec(BaseModel):
     def _order_detail_scope(self) -> VariantSpec:
         if self.detail_level == "order" and (
             self.frame_profile != "3060-full"
-            or self.side_access != "sliding-exterior"
+            or self.side_access != "left-hinged-rear-hatch"
             or self.front_doors != "polycarb-5mm-inset"
             or self.roof_style != "two-panel-bolted"
             or self.wall_material != "plywood-9mm"
@@ -145,7 +150,7 @@ class VariantSpec(BaseModel):
             or self.hose_system != "overhead-boom"
         ):
             raise ValueError(
-                "Order-level detail only exists for the 3060-full / sliding-exterior / "
+                "Order-level detail only exists for the 3060-full / left-hinged-rear-hatch / "
                 "polycarb-5mm / two-panel-bolted / plywood-9mm / metal-hinge / boom design"
             )
         return self
@@ -281,29 +286,19 @@ class GlazingRetention(BaseModel):
     thermal_growth_need_mm: float
 
 
-class SlidingTrackSpec(BaseModel):
-    """Top-hung track geometry for one exterior sliding door."""
+class AccessoryMount(BaseModel):
+    """How a part that is not frame, sheet or door hardware is held up."""
 
     model_config = ConfigDict(frozen=True)
 
-    door_id: str
-    product_code: str
-    rated_door_kg: float
-    stock_length_mm: float
-    cut_length_mm: float
-    fixing_spacing_mm: float
-    roller_spacing_mm: float
-    travel_mm: float
-    required_travel_mm: float
-    wall_to_track_centre_mm: float
-    door_to_wall_gap_mm: float
-    top_overlap_mm: float
-    bottom_overlap_mm: float
-    side_overlap_mm: float
-    guide_engagement_mm: float
-    handle_below_track_mm: float
-    handle_out_of_plane_mm: float
-    seal_length_m: float
+    id: str
+    part_id: str
+    host_part_id: str
+    kind: Literal["bolt", "wood-screw", "strap", "hole-fit"]
+    points_mm: list[tuple[float, float, float]] = Field(min_length=1)
+    hole_mm: float = Field(description="Hole drilled in the host sheet; 0 = drill from the real part or no hole.")
+    standoff_mm: float = 0.0
+    note: str = ""
 
 
 class MachinePlacement(BaseModel):
@@ -334,7 +329,7 @@ class DoorMechanism(BaseModel):
     id: str
     name: str
     side: Literal["front-left", "front-right", "left-rear", "back-right"]
-    mechanism: Literal["swing", "bifold-track", "lift-off-framed", "lift-off-vhb", "sliding-exterior"]
+    mechanism: Literal["swing", "bifold-track", "lift-off-framed", "lift-off-vhb", "lift-off-hatch", "sliding-exterior"]
     hinge_pivot_mm: tuple[float, float, float]
     hinge_axis: tuple[float, float, float] = (0.0, 0.0, 1.0)
     open_angle_deg: float = 100.0
@@ -437,6 +432,7 @@ class GeometryClearanceReport(BaseModel):
     machine_conflicts: list[str] = Field(default_factory=list)
     seating_issues: list[str] = Field(default_factory=list)
     fixing_issues: list[str] = Field(default_factory=list)
+    mounting_issues: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
 
@@ -445,7 +441,7 @@ class DesignGraph(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    schema_version: str = "4.2.0"
+    schema_version: str = "4.3.0"
     revision: str
     variant: VariantSpec
     nodes: list[Node3D]
@@ -461,7 +457,7 @@ class DesignGraph(BaseModel):
     connectors: list[ConnectorSpec] = Field(default_factory=list)
     fixings: list[FixingGroup] = Field(default_factory=list)
     glazing: list[GlazingRetention] = Field(default_factory=list)
-    sliding_tracks: list[SlidingTrackSpec] = Field(default_factory=list)
+    mounts: list[AccessoryMount] = Field(default_factory=list)
     machine: MachinePlacement | None = None
 
 
@@ -628,13 +624,7 @@ class DoorDynamicTest(BaseModel):
     misaligned_2mm_peak_force_n: float = 0.0
     jammed: bool
     jam_risk_score: float = Field(ge=0.0, le=1.0)
-    adverse_peak_force_n: float = 0.0
     vacuum_on_peak_force_n: float = 0.0
-    roller_load_min_n: float = 0.0
-    roller_load_max_n: float = 0.0
-    guide_lateral_peak_n: float = 0.0
-    bottom_swing_mm: float = 0.0
-    stop_impact_peak_n: float = 0.0
     solver_stable: bool = True
     hinge_peak_reaction_n: float
     angle_trace_deg: list[float] = Field(default_factory=list)

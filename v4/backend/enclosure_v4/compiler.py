@@ -180,7 +180,11 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     z_top = H + half
 
     # Midposts for left-rear and back-right openings
-    y_left_mid = D / 2.0 - half
+    # Leave a left opening narrow enough for one hinged door to swing in the 800 mm aisle.
+    hinged_left = variant.side_access == "left-hinged-rear-hatch"
+    # The roof beam stays central: moving it moves the hose pivot, and the hose then yanks the machine.
+    y_beam = D / 2.0 - half
+    y_left_mid = D - 4.0 * half - dims.left_opening_width_mm if hinged_left else y_beam
     x_back_mid = W - dims.back_opening_width_mm - half
     x_front_mid = W / 2.0
 
@@ -188,7 +192,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     if variant.roof_style in ("six-panel-bolted", "three-panel-clamped"):
         roof_ys = [D / 3.0, 2.0 * D / 3.0]
     else:
-        roof_ys = [y_left_mid]
+        roof_ys = [y_beam]
 
     # ------------------------------------------------------------------
     # 1. Structural Nodes
@@ -230,8 +234,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     add_node("N_BM_T", x_back_mid, y_b, z_top, "free", "back-mid-top")
 
     # Right midpost (collinear with left midpost & central roof beam!)
-    add_node("N_RM_B", x_r, y_left_mid, z_bot, "table-contact", "right-mid-base")
-    add_node("N_RM_T", x_r, y_left_mid, z_top, "free", "right-mid-top")
+    add_node("N_RM_B", x_r, y_beam, z_bot, "table-contact", "right-mid-base")
+    add_node("N_RM_T", x_r, y_beam, z_top, "free", "right-mid-top")
 
     # Roof crossbar nodes along left & right top rails (reuse midpost node if coincident)
     roof_bar_nodes: list[tuple[str, str, str, float]] = []
@@ -244,7 +248,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         nm = add_node(f"N_RB{idx}_M", W / 2.0, ry, z_top, "free", "roof-bar-mid")
         nr = (
             "N_RM_T"
-            if abs(ry - y_left_mid) <= 20.0
+            if abs(ry - y_beam) <= 20.0
             else add_node(f"N_RB{idx}_R", x_r, ry, z_top, "free", "roof-bar-right")
         )
         roof_bar_nodes.append((nl, nm, nr, ry))
@@ -553,7 +557,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     )
 
     # Right top rail (1 continuous full-length bar butt-jointed between front & back headers)
-    right_top_chain: list[tuple[str, float]] = [("N_FR_T", y_f), ("N_RM_T", y_left_mid), ("N_RR_T", y_b)]
+    right_top_chain: list[tuple[str, float]] = [("N_FR_T", y_f), ("N_RM_T", y_beam), ("N_RR_T", y_b)]
     seen_r = {"N_FR_T", "N_RM_T", "N_RR_T"}
     for _nl, _nm, nr, ry in roof_bar_nodes:
         if nr not in seen_r:
@@ -809,7 +813,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     m_leg = 34.0
     for mname, mx, my, m_sz, rot_t, rot_b in [
         ("left-mid", x_l, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg), (180.0, 0.0, 0.0), (0.0, 0.0, 180.0)),
-        ("right-mid", x_r, y_left_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg), (180.0, 0.0, 0.0), (0.0, 0.0, 180.0)),
+        ("right-mid", x_r, y_beam - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, (p - 4.0, m_leg, m_leg), (180.0, 0.0, 0.0), (0.0, 0.0, 180.0)),
         ("back-mid", x_back_mid - post_prof.height_mm / 2.0 - m_leg / 2.0 - 0.1, y_b, (m_leg, p - 4.0, m_leg), (180.0, 0.0, -90.0), (0.0, 0.0, 90.0)),
     ]:
         for vtag, vz, m_rot in (
@@ -1010,8 +1014,8 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     wall_h = wall_z_top - wall_z_bot
     wall_z_c = (wall_z_bot + wall_z_top) / 2.0
 
-    rf_y0, rf_y1 = -p, y_left_mid - 1.0
-    rr_y0, rr_y1 = y_left_mid + 1.0, D + p
+    rf_y0, rf_y1 = -p, y_beam - 1.0
+    rr_y0, rr_y1 = y_beam + 1.0, D + p
     add_panel(
         "wall-right-front",
         "Right fixed wall (front bay)",
@@ -1488,7 +1492,10 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         ("back-right", back_open_w, False),
     ]:
         exp_dir = (-260.0, 0.0, 0.0) if is_left else (0.0, 260.0, 0.0)
-        if variant.side_access == "bifold-printed-track":
+        access = variant.side_access
+        if hinged_left:
+            access = "swing-doors" if is_left else "lift-off-framed"
+        if access == "bifold-printed-track":
             leaf_h = side_hdr_z_bot - 66.0
             leaf_a_w = open_w / 2.0 - 20.0
             leaf_b_w = open_w / 2.0 + 20.0
@@ -1782,7 +1789,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     hardware_parts_count=142,
                 )
             )
-        elif variant.side_access == "swing-doors":
+        elif access == "swing-doors":
             leaf_h = side_hdr_z_bot - 12.0
             leaf_w = open_w - 8.0
             mass_a = (
@@ -1933,7 +1940,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     hardware_parts_count=14,
                 )
             )
-        elif variant.side_access == "lift-off-framed":
+        elif access == "lift-off-framed":
             # Zero-drill Lexan captured in 30x30 aluminium perimeter frame + FSP08 rubber;
             # handles bolt to T-slots, rests in bottom drop-in U-channel, held by 4 frame latches.
             panel_h = side_hdr_z_bot - 14.0
@@ -2086,7 +2093,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
                     hardware_parts_count=12,
                 )
             )
-        elif variant.side_access == "lift-off-vhb":
+        elif access == "lift-off-vhb":
             # Frameless 4 mm Lexan sheet (~4.6 kg) with zero holes:
             # rests on bottom U-channel, held by frame-mounted turn-buttons, gripped via 3M VHB J-edge pulls.
             panel_h = z_frame_top_outer - 12.0
@@ -2421,7 +2428,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
     obstacle_top_z = dims.machine_obstacle_height_mm
     if variant.detail_level == "order":
         detail = build_order_detail(
-            dims, y_left_mid, x_back_mid, visual_parts, panels, joints,
+            dims, y_beam, y_left_mid, x_back_mid, visual_parts, panels, joints,
             {k: v.xyz_mm for k, v in nodes.items()}, {b.id: _physical_part(b.id) for b in beams},
         )
         visual_parts, panels, joints, doors = detail.parts, detail.panels, detail.joints, detail.doors
@@ -2627,7 +2634,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
             name="3D-printed PETG 90° swept exterior exhaust elbow -> Nilfisk AERO 21-21 PC hose",
             category="printed",
             assembly="hose",
-            center_mm=(roof_entry[0] - 31.5, roof_entry[1], roof_z + wt / 2.0 + 91.0),
+            center_mm=(roof_entry[0] - 31.5, roof_entry[1], roof_z + wt / 2.0 + 90.1),
             size_mm=(117.0, 54.0, 78.0),
             color="#0284c7",
             motion_group="hose",
@@ -2781,7 +2788,7 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         connectors=detail.connectors if detail else [],
         fixings=detail.fixings if detail else [],
         glazing=detail.glazing if detail else [],
-        sliding_tracks=detail.tracks if detail else [],
+        mounts=detail.mounts if detail else [],
         machine=detail.machine if detail else None,
     )
     if detail is None:
@@ -2794,5 +2801,6 @@ def compile_variant(variant: VariantSpec) -> DesignGraph:
         "swept_collisions": res.swept_collisions[:20],
         "machine_conflicts": res.machine_conflicts,
         "seating_issues": res.unseated,
+        "mounting_issues": res.unmounted,
         "fixing_issues": res.unfixed + res.unsupported,
     })})

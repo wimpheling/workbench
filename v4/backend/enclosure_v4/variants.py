@@ -27,6 +27,26 @@ PRESET_VARIANTS: list[VariantSpec] = [
         include_shear_walls=False,
     ),
     VariantSpec(
+        id="hybrid-3060-hinged",
+        name="3060 Frame · Hinged Left Door + Rear Hatch · 1-Beam Roof (1080mm)",
+        description=(
+            "30×60 posts and headers with one 60×60 roof beam and 9 mm birch shear walls. Two hinged "
+            "front doors, one hinged clear door on the left, and a lift-off plywood hatch at the back "
+            "right for the air filter. The E-stop and controller sit outside the back wall."
+        ),
+        dimensions=EnclosureDimensions(height_mm=1080.0, left_wall_clearance_mm=800.0, rear_wall_clearance_mm=350.0),
+        frame_profile="3060-full",
+        joinery="cbr-plus-gussets",
+        front_doors="polycarb-5mm-inset",
+        side_access="left-hinged-rear-hatch",
+        roof_style="two-panel-bolted",
+        wall_material="plywood-9mm",
+        hose_system="overhead-boom",
+        hinge_class="metal-heavy-duty",
+        include_shear_walls=True,
+        detail_level="order",
+    ),
+    VariantSpec(
         id="hybrid-3060-sliding",
         name="3060 Frame · Exterior Sliding Doors · 1-Beam Roof (1080mm)",
         description=(
@@ -45,7 +65,6 @@ PRESET_VARIANTS: list[VariantSpec] = [
         hose_system="overhead-boom",
         hinge_class="metal-heavy-duty",
         include_shear_walls=True,
-        detail_level="order",
     ),
     VariantSpec(
         id="hybrid-3060-liftoff-framed",

@@ -23,7 +23,7 @@ from scipy import linalg
 def test_frame_matches_pynite(load: str, monkeypatch: pytest.MonkeyPatch) -> None:
     # PyNite's elements have no shear flexibility, so remove ours: the answers must then coincide.
     monkeypatch.setattr(fea, "local_beam_stiffness_12x12", partial(fea.local_beam_stiffness_12x12, shear_kappa=1e6))
-    design = compile_variant(get_preset_by_id("hybrid-3060-sliding")).model_copy(update={"panels": [], "fixings": []})
+    design = compile_variant(get_preset_by_id("hybrid-3060-hinged")).model_copy(update={"panels": [], "fixings": []})
     fs = fea._assemble_frame_system(design, "rigid")
     force = np.zeros(len(fs.K))
     idx = fs.node_idx
