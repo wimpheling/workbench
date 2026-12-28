@@ -20,7 +20,9 @@ replace the aluminium design.
 - Follow-up: the sheet glue is now counted, with a check that screws alone are enough. Aluminium
   corner plates were tried and add almost nothing once the sheets are glued.
 - Follow-up: thrown pieces are simulated. This led to turn buttons on the doors and a second
-  layer on the wall beside the operator. The price is now EUR 1048.
+  layer on the wall beside the operator.
+- Follow-up: each front door has a middle rail, which stops the clear sheets bowing and drumming.
+  The price is now EUR 1055.
 - Results, assumptions and limits are in `v4/docs/PLYWOOD.md`.
 
 ## Implementation plan

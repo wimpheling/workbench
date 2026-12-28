@@ -54,6 +54,7 @@ def plywood_invariants(design: DesignGraph, screws_only: FeaReport) -> list[Inva
     bow = BOW_MM_PER_M * tall / 1000
     check("ORD-11", "geometry", "Foam still seals against a slightly bowed door", FOAM_FREE - FOAM - bow, 0.5, "mm", ">=",
           f"A {tall:.0f} mm door bowed {bow:.1f} mm still squeezes the foam by {FOAM_FREE - FOAM - bow:.1f} mm.")
+    # A front door's middle rail hands the stiles a point load, but less in total than the even load assumed here.
     lower = next(d for d in design.doors if d.id == "back-lower")
     bars = [("door edge", *strip_bending(d.leaf_width_mm / 2, d.leaf_height_mm, B, LEAF_T)) for d in design.doors if d.mechanism == "swing"]
     bars.append(("rear panel batten", *strip_bending(lower.leaf_height_mm, lower.leaf_width_mm, B, LEAF_T)))
@@ -200,7 +201,7 @@ def plywood_steps(design: DesignGraph) -> list[AssemblyStep]:
         ("Controller, E-stop and cables", 45, 1, [*drill],
          "Both go outside the back wall: the E-stop holder at the rear-left corner, the controller board near the middle. Use wide washers inside, because 6 mm plywood is thin. Do not drill the controller case."),
         ("Doors and rear panels", 300, 2, [*drill, "8 mm bit", "Clamps"],
-         "Half-lap and glue the four door frames on a flat surface. Drill the clear sheets 8 mm and screw them on with soft washers, not too tight. Stick the foam to the frame, hang the doors with a 3 mm gap, then add the cover strips, magnetic catches and two turn buttons per pair. Close the turn buttons before every cut. "
+         "Half-lap and glue the four door frames on a flat surface; the two front ones have a middle rail. Drill the clear sheets 8 mm and screw them on with soft washers, not too tight. Stick the foam to the frame, hang the doors with a 3 mm gap, then add the cover strips, magnetic catches and two turn buttons per pair. Close the turn buttons before every cut. "
          "Glue the threaded inserts into the back posts and fit the two rear panels, lower one first."),
         ("Roof and hose arm", 120, 2, [*drill, "64 mm hole saw"],
          f"Bolt the swivel plate to the blocks under the beam and fit the single 430 mm arm, leaving 850 mm of hose hanging. Glue and screw both roof sheets with {roof} screws: the roof braces the frame."),

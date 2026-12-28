@@ -8,7 +8,7 @@ inlet and relief hole. The E-stop and controller stay outside the back wall.
 
 - 45x45 mm pine battens; 45x95 mm on edge for the front header and roof beam.
 - 6 mm plywood glued and screwed at 150 mm on the fixed walls and roof, with ribs behind.
-- Two clear front doors, two narrow clear doors on the left (434 mm each), two lift-off
+- Two clear front doors with a middle rail, two narrow clear doors on the left (434 mm each), two lift-off
   plywood panels at the back (about 2 kg each).
 - A second 6 mm layer is glued inside the left wall, beside the operator.
 - Two turn buttons per door pair keep the doors shut if something hits them.
@@ -23,15 +23,15 @@ inlet and relief hole. The E-stop and controller stay outside the back wall.
 | Lean under a 150 N push | 0.16 mm | 0.09 mm | 3.5 mm |
 | Front header sag, 200 N on top | 1.13 mm | 0.97 mm | 2.5 mm |
 | Structural safety factor | 2.63 | 1.99 | 1.5 |
-| First vibration frequency | 17.6 Hz | 20.6 Hz | 12 Hz |
+| First vibration frequency | 17.6 Hz | 20.5 Hz | 12 Hz |
 | Hose drag on the machine | 6.5 N | 4.1 N | 22 N |
 | Tightest hose bend | 113 mm | 109 mm | 100 mm |
 | Suction with a blocked inlet | 194.5 Pa | 194.5 Pa | 400 Pa |
-| Weight (parts list) | 135 kg | 105 kg | |
-| Price (range) | EUR 2003 (1421-2789) | EUR 1048 (700-1574) | |
+| Weight (parts list) | 135 kg | 106 kg | |
+| Price (range) | EUR 2003 (1421-2789) | EUR 1055 (704-1585) | |
 
-Advisories remain. As on the aluminium design: the front clear sheets bow 13 mm at 400 Pa
-(8 mm target; a blocked inlet gives half that pressure), and the roof has many screws.
+Two advisories remain: the roof has many screws, as on the aluminium design, and the
+single-layer walls are unproven against thrown pieces (below).
 
 ## What is different in the simulation
 
@@ -41,7 +41,7 @@ The frame, door, hose, stability and airflow solvers are the same code. For wood
   10 MPa design bending strength.
 - Sheet screws are 4 mm in wood, with the Eurocode 5 slip formula.
 - **Sheet glue is counted**, assuming only 30 % of each strip bonded in the cautious case. The
-  design must also pass with no glue at all: 0.28 mm of lean, 14.3 Hz, safety factor 1.95.
+  design must also pass with no glue at all: 0.28 mm of lean, 14.2 Hz, safety factor 1.95.
   Glue in the corner joints and door frames is still not counted.
 - Extra checks: clear-sheet expansion, wood swelling against door gaps, foam against bowed
   doors, bending of door edges and the rear seam batten, screw depth and batten edge distance.
@@ -54,13 +54,13 @@ screws), and the clear sheets had no room to expand (8 mm holes).
 ## Vibration
 
 Without sheet glue the slowest movement is the whole front swaying left and right at about
-14 Hz, because the front is all doors. Glue raises it to 20.6 Hz. Steel or aluminium corner
+14 Hz, because the front is all doors. Glue raises it to 20.5 Hz. Steel or aluminium corner
 plates add under 1 Hz: the sheets do the work, not the corners. A 45x95 mm pine beam on edge
 is also stiffer than a 30x60 mm aluminium profile (19 against 14 kN m2).
 
-By a thin-plate formula, the large clear front sheets drum at about 8 Hz on this design and
-9 Hz on the aluminium one. A pine batten across the middle of each front door would raise that
-to about 17 Hz and cut their bow at 400 Pa from 13 to 6 mm. It is not in the design. The table
+The large clear front sheets used to drum at about 8 Hz by a thin-plate formula (9 Hz on the
+aluminium design). A pine rail across the middle of each front door raises that to about 17 Hz
+and cuts their bow at 400 Pa from 13 to 6 mm. The table
 and the forces from the moving machine are not modelled.
 
 ## Thrown pieces
@@ -77,7 +77,7 @@ Larger bits throw harder: energy grows with the square of the diameter.
 
 - These wall figures use pessimistic plywood strength. At likely strength the weakest wall stops
   1.2 times the energy. No published puncture figure for 6 mm plywood was found, so treat
-  the right wall and the back as unproven and stay clear of them while cutting.
+  the right wall, the back and the roof as unproven and stay clear of them while cutting.
 - Clear sheets use 60 J from a [Makrolon 2800 sheet](https://salesplastics.com/wp-content/uploads/2025/08/Covestro-Makrolon®-2800-Polycarbonate.pdf),
   assumed to be for 3 mm, less 30 % for ageing and holes. Published
   [guard tests](https://www.dguv.de/ifa/;/forschung/projektverzeichnis/bia_6054-2.jsp) found

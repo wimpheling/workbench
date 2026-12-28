@@ -358,13 +358,15 @@ class _Wood(_Builder):
         wood = {"color": PINE_COLOR, "catalog_id": PINE_LEAF, "provenance": "assumed"}
         for tag, a, b in (("stile-hinge", edge, edge + s * B), ("stile-meet", free, free - s * B)):
             add(tag, "Door stile, half-lapped and glued", "timber", at(a, o0, z0), at(b, o1, z1), mass_kg=round((z1 - z0) * m, 3), **wood)
-        for tag, za in (("rail-bot", z0), ("rail-top", z1 - B)):
+        # The wide front sheets get a middle rail: it halves their free span, so they bow and drum less.
+        zm = (z0 + z1 - B) / 2
+        for tag, za in (("rail-bot", z0), ("rail-top", z1 - B), *((("rail-mid", zm),) if front else ())):
             add(tag, f"Door rail, cut {hi - lo:.1f} mm long including the half laps", "timber", at(lo + B, o0, za), at(hi - B, o1, za + B), mass_kg=round((hi - lo) * m, 3), **wood)
         p, q = _sorted_box(at(lo, o1, z0), at(hi, o2, z1))
         gid = f"{did}-glazing"
         self.panel(gid, "4 mm clear polycarbonate, screwed over the door frame", "PC-4MM", p, q, "y" if front else "x", side if side == "left-rear" else did,
                    "#7dd3fc", ex, opacity=0.35, motion=mg, category="glazing")
-        self.out.panels[-1] = self.out.panels[-1].model_copy(update={"free_span_mm": (hi - lo - 2 * B, z1 - z0 - 2 * B)})
+        self.out.panels[-1] = self.out.panels[-1].model_copy(update={"free_span_mm": (hi - lo - 2 * B, zm - z0 - B if front else z1 - z0 - 2 * B)})
         ids.append(gid)
         mass += self.out.parts[-1].mass_kg
 
@@ -375,8 +377,8 @@ class _Wood(_Builder):
         for u in stiles:
             pts += [at(round(u, 1), o2, round(z, 1)) for z in _spaced(z0 + c, z1 - c, 200.0)]
         inner = _spaced(lo + c, hi - c, 200.0)[1:-1]
-        pts += [at(round(u, 1), o2, z) for u in inner for z in (z0 + c, z1 - c)]
-        frame = [f"{did}-{t}" for t in ("stile-hinge", "stile-meet", "rail-bot", "rail-top")]
+        pts += [at(round(u, 1), o2, z) for u in inner for z in (z0 + c, z1 - c, *((zm + c,) if front else ()))]
+        frame = [f"{did}-{t}" for t in ("stile-hinge", "stile-meet", "rail-bot", "rail-top", *(("rail-mid",) if front else ()))]
         self.out.fixings.append(FixingGroup(id=f"fix-{gid}", fastener_catalog_id="PC-SCREW-4X30", clamps_part_id=gid, into_part_ids=frame, points_mm=pts, max_spacing_mm=200.0,
                                             screw_length_mm=SCREW_LENGTH["PC-SCREW-4X30"], stack_mm=PC_T, note="8 mm holes: the sheet must be free to expand"))
         if strip:
@@ -544,7 +546,7 @@ class _Wood(_Builder):
 
 def cut_length_mm(p: VisualPart) -> float:
     """Saw length of a batten. Door rails run the full door width, half-lapped over the stiles."""
-    lap = 2 * B if p.catalog_id == PINE_LEAF and p.id.endswith(("-rail-top", "-rail-bot")) else 0.0
+    lap = 2 * B if p.catalog_id == PINE_LEAF and p.id.endswith(("-rail-top", "-rail-bot", "-rail-mid")) else 0.0
     return round(max(p.size_mm) + lap, 1)
 
 

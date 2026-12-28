@@ -141,6 +141,15 @@ def test_cut_list_includes_the_door_half_laps(ev: VariantEvaluation) -> None:
         assert float(rows[f"{did}-rail-top"]["dim_a_mm"]) == doors[did]
 
 
+def test_front_door_middle_rails_stop_the_sheets_bowing(ev: VariantEvaluation) -> None:
+    flex = {p.panel_id: p.vacuum_400pa_sag_mm for p in ev.fea.panel_flex}
+    assert flex["front-left-glazing"] < 7.0
+    assert next(i for i in ev.invariants if i.id == "STR-07").status == "pass"
+    screws = next(f for f in ev.design.fixings if f.id == "fix-front-left-glazing")
+    rail = next(p for p in ev.design.visual_parts if p.id == "front-left-rail-mid")
+    assert sum(abs(z - rail.center_mm[2]) < 1 for _, _, z in screws.points_mm) >= 3
+
+
 def test_dxf_holes_and_ablations(ev: VariantEvaluation) -> None:
     doc = ezdxf.read(io.StringIO(export_panels_dxf(ev).decode()))
     holes = {round(2 * c.dxf.radius, 1) for c in doc.modelspace().query("CIRCLE") if c.dxf.layer == "FIXING_HOLES"}
