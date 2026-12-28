@@ -20,7 +20,8 @@
             "bolt",
             "wood-screw",
             "strap",
-            "hole-fit"
+            "hole-fit",
+            "glue"
           ],
           "title": "Kind",
           "type": "string"
@@ -1296,6 +1297,11 @@
         "max_spacing_mm": {
           "title": "Max Spacing Mm",
           "type": "number"
+        },
+        "glued": {
+          "default": false,
+          "title": "Glued",
+          "type": "boolean"
         },
         "screw_length_mm": {
           "default": 0.0,

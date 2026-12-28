@@ -91,7 +91,7 @@ const ORDER_CHECKS: Record<number, string[]> = {
 const PLYWOOD_CHECKS: Record<number, string[]> = {
   1: [
     "Measure several battens: this design needs 45 mm, give or take 0.5 mm",
-    "Varnish every face and edge twice before assembly",
+    "Mask the glue strips, then varnish everything else twice: glue does not hold on varnish",
     "Match bottom-frame diagonals within 2 mm",
     "Bolt the front sill straight down through the table in two places",
   ],
@@ -101,7 +101,8 @@ const PLYWOOD_CHECKS: Record<number, string[]> = {
     "Check the diagonals of every face before the glue sets",
   ],
   3: [
-    "Glue the sheets and fit every wall screw: the sheets stop the frame leaning",
+    "Glue the sheets on bare wood and fit every wall screw: the sheets stop the frame leaning",
+    "Glue the second layer inside the left wall, beside where you stand",
     "Confirm the 60 mm relief hole is open and unfiltered",
   ],
   4: [
@@ -112,6 +113,7 @@ const PLYWOOD_CHECKS: Record<number, string[]> = {
     "Glue the door frames on a flat surface and check they are not twisted",
     "Drill the clear sheets 8 mm so they can expand",
     "Hang the doors with a 3 mm gap: the front right and the near left ones open first",
+    "Fit two turn buttons per door pair and check they cover the door edge by 25 mm",
     "Check the foam touches all the way round each door and rear panel",
   ],
   6: [

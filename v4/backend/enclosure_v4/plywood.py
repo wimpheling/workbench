@@ -279,7 +279,7 @@ class _Wood(_Builder):
                     at(u, v)
         self.out.fixings.append(FixingGroup(
             id=f"fix-{pid}", fastener_catalog_id="WOOD-SCREW-4X35", clamps_part_id=pid, into_part_ids=sorted({n for _, n in us + vs} | set(corners)), points_mm=pts,
-            max_spacing_mm=SCREW_STEP, screw_length_mm=SCREW_LENGTH["WOOD-SCREW-4X35"], stack_mm=T, note="Glue the sheet as well; the glue is not counted"))
+            max_spacing_mm=SCREW_STEP, screw_length_mm=SCREW_LENGTH["WOOD-SCREW-4X35"], stack_mm=T, glued=True, note="Glue along every batten, on bare wood"))
 
     def sheets(self) -> None:
         W, D, H, c, yb, xb = self.W, self.D, self.H, B / 2, self.y_beam, self.x_back
@@ -295,6 +295,12 @@ class _Wood(_Builder):
         yl = yb - BEAM_H / 2 + 38.0
         self.sheet("wall-left-front", "Left fixed wall, 6 mm plywood", (-B - T, -B, z0), (-B, yl, z1), "x", "walls", [(-c, "post-fl"), (yl - 14, "post-left-mid")],
                    zs("left", "left-front"), (yb - BEAM_H / 2, low), (-240.0, 0.0, 0.0))
+        # Second layer beside the operator. The 5 mm margin clears the steel angles lying on the battens.
+        for tag, za, zb in (("low", 0.0, low), ("up", low + B, H)):
+            lid = f"liner-wall-left-front-{tag}"
+            lo, hi = (-B, 5.0, za + 5), (-B + T, yb - BEAM_H / 2 - 5, zb - 5)
+            self.panel(lid, "Second 6 mm layer, glued inside the wall beside the operator", PLY, lo, hi, "x", "walls", PLY_COLOR, (-160.0, 0.0, 0.0))
+            self.mount(lid, "wall-left-front", "glue", [(-B, y, z) for y in (lo[1] + 20, hi[1] - 20) for z in (lo[2] + 20, hi[2] - 20)], 0.0, 0.0, "Glue the whole face and weight or clamp it until dry")
         self.sheet("wall-right-front", "Right fixed wall, front (60 mm relief hole)", (W + B, -B, z0), (W + B + T, yb, z1), "x", "walls",
                    [(-c, "post-fr"), (yb - 11, "post-right-mid")], zs("right", "right-front"), (yb - c, low), (240.0, 0.0, 0.0), [relief])
         y_in, z_in = self.part_of("airflow-right-inlet-hood").center_mm[1:]
@@ -421,6 +427,16 @@ class _Wood(_Builder):
         p, q = _sorted_box(at(mu - 23, -14.0, zb - 15), at(mu + 23, FOAM - 1.0, zb))
         self.part(f"{did}-mag-catch", "Magnetic catch under the top rail", "hardware", side if side == "left-rear" else did, p, q, color="#e2e8f0", catalog_id="WOOD-CATCH", mass_kg=0.02, provenance="assumed")
         add("strike", "Catch strike plate", "hardware", at(mu - 20, FOAM - 1.0, zb - 14), at(mu + 20, FOAM, zb - 2), color="#94a3b8", catalog_id=None, mass_kg=0.01, provenance="assumed")
+
+        # Turn buttons on the frame, drawn open. Closed, the steel bar covers the door edge by 25 mm.
+        if strip:
+            lu = free - s * 75.0
+            for tag, za in (("top", z1 + 2.0), ("bot", z0 - 24.0)):
+                asm = side if side == "left-rear" else did
+                p, q = _sorted_box(at(lu - 35, 0.0, za), at(lu + 35, o2, za + 22))
+                self.part(f"latch-{did}-{tag}-block", "Pine block for the turn button, glued and screwed", "hardware", asm, p, q, color=PINE_COLOR, catalog_id="TURN-LATCH", mass_kg=0.03, provenance="assumed")
+                p, q = _sorted_box(at(lu - 35, o2, za - 4 if tag == "bot" else za), at(lu + 35, o2 + 5, za + 22))
+                self.part(f"latch-{did}-{tag}-bar", "Steel turn button, shown open", "hardware", asm, p, q, color="#94a3b8", catalog_id="TURN-LATCH", mass_kg=0.08, provenance="assumed", explode_dir=ex)
 
         pivot = at(pu, po, zc)
         sign = (-1 if hinge_lo else 1) if front else (1 if hinge_lo else -1)

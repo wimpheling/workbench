@@ -17,6 +17,10 @@ replace the aluminium design.
   aluminium design.
 - The price came out at EUR 979, above the EUR 560-830 guessed in discussion. Whole sheets,
   brackets, hinges, screws and varnish account for the difference.
+- Follow-up: the sheet glue is now counted, with a check that screws alone are enough. Aluminium
+  corner plates were tried and add almost nothing once the sheets are glued.
+- Follow-up: thrown pieces are simulated. This led to turn buttons on the doors and a second
+  layer on the wall beside the operator. The price is now EUR 1048.
 - Results, assumptions and limits are in `v4/docs/PLYWOOD.md`.
 
 ## Implementation plan
@@ -29,10 +33,13 @@ replace the aluminium design.
   - [x] Fix the design faults the checks found
   - [x] Cross-check the bare frame in PyNite
 - [x] Add it to the app without changing the aluminium design
+- [x] Count sheet glue, simulate thrown pieces and fix what that found
 - [x] Run backend, frontend and browser checks
 - [ ] Enter the 14 real measurements and test one glued corner before buying
 
 ## Open questions / blockers
 
 - [ ] Real batten size, table size and machine measurements are still unknown.
+- [ ] Impact strength of the single-layer 6 mm walls is unproven.
+- [ ] The aluminium design needs positive door latches if it is chosen.
 - [ ] Prices are estimates until quoted.

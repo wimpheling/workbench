@@ -585,6 +585,11 @@ MISC_HARDWARE: dict[str, MiscHardwareSpec] = {
         catalog_id="WOOD-CATCH", name="Magnetic cupboard catch with strike plate", supplier="DIY store PT", product_code="WOOD-CATCH", category="hardware", mass_kg=0.03,
         unit_price_eur=RangeValue(min=1.0, nominal=2.0, max=4.0, unit="EUR", provenance="assumed"), provenance="assumed", notes="One per door.",
     ),
+    "TURN-LATCH": MiscHardwareSpec(
+        catalog_id="TURN-LATCH", name="Turn button: 70x30x5 steel bar on an M6 bolt and nyloc, with a pine block and two 5x70 screws", supplier="DIY store PT", product_code="TURN-LATCH", category="hardware", mass_kg=0.11,
+        unit_price_eur=RangeValue(min=1.0, nominal=2.0, max=4.0, unit="EUR", provenance="assumed"), provenance="assumed",
+        notes="Top and bottom of the door that opens first in each pair. Glue the block. A magnet alone lets a thrown offcut push the door open.",
+    ),
     "WOOD-GLUE": MiscHardwareSpec(
         catalog_id="WOOD-GLUE", name="D3 wood glue, 750 g", supplier="DIY store PT", product_code="WOOD-GLUE", category="consumables", mass_kg=0.75,
         unit_price_eur=RangeValue(min=7.0, nominal=11.0, max=16.0, unit="EUR", provenance="assumed"), provenance="assumed", notes="Frames, leaf corners, sheet edges.",

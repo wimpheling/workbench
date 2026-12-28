@@ -8,7 +8,7 @@ from collections import defaultdict
 from .airflow import seam_length_m
 from .catalog import HINGES, JOINTS, MISC_HARDWARE, PANELS, PINE_E, PINE_FM, PROFILES
 from .plywood import FOAM, FOAM_FREE, LEAF_GAP, LEAF_T, PC_HOLE, SCREW_D, B, cut_length_mm
-from .schema import AssemblyStep, BomLineItem, DesignGraph, InvariantResult, RangeValue
+from .schema import AssemblyStep, BomLineItem, DesignGraph, FeaReport, InvariantResult, RangeValue
 
 STOCK_MM = 2400.0
 KERF = 4.0
@@ -28,7 +28,11 @@ def strip_bending(width_mm: float, span_mm: float, b: float, h: float) -> tuple[
     return 5 * w * span_mm**4 / (384 * PINE_E * i), w * span_mm**2 / 8 * (h / 2) / i
 
 
-def plywood_invariants(design: DesignGraph) -> list[InvariantResult]:
+def without_glue(design: DesignGraph) -> DesignGraph:
+    return design.model_copy(update={"fixings": [f.model_copy(update={"glued": False}) for f in design.fixings]})
+
+
+def plywood_invariants(design: DesignGraph, screws_only: FeaReport) -> list[InvariantResult]:
     out: list[InvariantResult] = []
 
     def check(cid: str, cat: str, title: str, val: float, lim: float, unit: str, cmp: str, msg: str) -> None:
@@ -59,6 +63,11 @@ def plywood_invariants(design: DesignGraph) -> list[InvariantResult]:
           f"The {what} bends {sag:.1f} mm at {FAULT_PA:.0f} Pa, twice what a blocked inlet produces.")
     check("STR-11", "structure", "Door and batten bending strength", PINE_FM / max(stress, 1e-9), 1.5, "SF", ">=",
           f"Peak {stress:.1f} MPa against a design strength of {PINE_FM:.0f} MPa.")
+    # Glue can fail unseen, so the screws must be enough on their own.
+    f = screws_only
+    check("STR-12", "structure", "Lean under a 150 N push if all the sheet glue failed", f.conservative_max_racking_mm, 3.5, "mm", "<=",
+          f"Screws alone: {f.conservative_max_racking_mm:.2f} mm of lean, first vibration at {f.first_modal_freq_hz:.1f} Hz.")
+    check("STR-13", "structure", "Strength if all the sheet glue failed", f.structural_safety_factor, 1.5, "SF", ">=", f"Screws alone keep a safety factor of {f.structural_safety_factor:.2f}.")
     return out
 
 
@@ -156,14 +165,14 @@ def plywood_bom_lines(design: DesignGraph) -> list[BomLineItem]:
     for cid in anchors.values():
         qty[str(cid)] += 1
     for p in design.visual_parts:
-        if p.catalog_id in ("DOOR-HANDLE-M443", "RELIEF-MESH-60", "WOOD-CATCH"):
-            qty[p.catalog_id] += 1
+        if p.catalog_id in ("DOOR-HANDLE-M443", "RELIEF-MESH-60", "WOOD-CATCH") or p.id.startswith("latch-") and p.id.endswith("-block"):
+            qty[str(p.catalog_id)] += 1
         elif p.catalog_id in ("DOOR-FOAM-M", "BASE-SEAL-M"):
             qty[p.catalog_id] += max(p.size_mm) / 1000
     qty["DOOR-FOAM-M"] += seam_length_m(design) / 4  # under the cover strips and round the fixed sheets where gaps show
     for cid in ("HOSE-ARM-KIT", "HOSE-COLLAR-BASIC", "AIR-INTAKE-LABYRINTH-KIT", "REAR-ELECTRICAL-KIT", "VARNISH-2L5"):
         qty[cid] = 1
-    qty["WOOD-GLUE"] = 2
+    qty["WOOD-GLUE"] = 3
     for cid, q in sorted(qty.items()):
         spec = MISC_HARDWARE[cid]
         n = math.ceil(q * 1.1) if spec.category == "fasteners" and q > 20 or cid.endswith("-M") else math.ceil(q)
@@ -180,18 +189,18 @@ def plywood_steps(design: DesignGraph) -> list[AssemblyStep]:
     drill = ["Drill driver", "3 mm pilot bit", "Countersink"]
     rows: list[tuple[str, int, int, list[str], str]] = [
         ("Varnish, cut and bolt down the base", 240, 1, [*drill, "Mitre saw", "Square", "Tape measure"],
-         "Cut every batten and sheet, then varnish all faces and edges twice before assembly. Lay the 4 mm base strip. The bottom rails meet at the corner posts, so stand and join the four posts at the same time. "
+         "Cut every batten and sheet, mask every strip that will be glued, then varnish the rest twice before assembly. Glue does not hold on varnish. Lay the 4 mm base strip. The bottom rails meet at the corner posts, so stand and join the four posts at the same time. "
          "Match the diagonals within 2 mm. Bolt the eight angles through the table, plus two bolts straight down through the front sill. "
          "Support the table under all four edges; its top alone should not carry this."),
         ("Middle posts, top rails, roof beam and ribs", 240, 2, [*drill, "Clamps", "Spirit level"],
          f"Glue each joint, then fit its long screws and steel angle ({big} large angles in total). The front header and roof beam stand on edge, 95 mm tall. "
          "Glue and screw the two hose-arm blocks to the beam. Check the diagonals of every face before the glue sets."),
         ("Fixed plywood walls and air inlet", 150, 1, [*drill, "60 mm hole saw", "Jigsaw"],
-         f"Glue and screw the four sheets with {walls} screws at 150 mm. They stop the frame leaning, so leave none out. Fit the inlet maze, filter and the mesh on the 60 mm relief hole. Never cover that hole."),
+         f"Glue and screw the four sheets with {walls} screws at 150 mm. They stop the frame leaning, so leave none out. Spread glue on the whole batten face, on bare wood, and screw within ten minutes. Glue the second layer inside the left wall. Fit the inlet maze, filter and the mesh on the 60 mm relief hole. Never cover that hole."),
         ("Controller, E-stop and cables", 45, 1, [*drill],
          "Both go outside the back wall: the E-stop holder at the rear-left corner, the controller board near the middle. Use wide washers inside, because 6 mm plywood is thin. Do not drill the controller case."),
         ("Doors and rear panels", 300, 2, [*drill, "8 mm bit", "Clamps"],
-         "Half-lap and glue the four door frames on a flat surface. Drill the clear sheets 8 mm and screw them on with soft washers, not too tight. Stick the foam to the frame, hang the doors with a 3 mm gap, then add the cover strips and magnetic catches. "
+         "Half-lap and glue the four door frames on a flat surface. Drill the clear sheets 8 mm and screw them on with soft washers, not too tight. Stick the foam to the frame, hang the doors with a 3 mm gap, then add the cover strips, magnetic catches and two turn buttons per pair. Close the turn buttons before every cut. "
          "Glue the threaded inserts into the back posts and fit the two rear panels, lower one first."),
         ("Roof and hose arm", 120, 2, [*drill, "64 mm hole saw"],
          f"Bolt the swivel plate to the blocks under the beam and fit the single 430 mm arm, leaving 850 mm of hose hanging. Glue and screw both roof sheets with {roof} screws: the roof braces the frame."),
@@ -206,10 +215,11 @@ WOOD_PHYSICAL_ONLY = [
     "Real wood: battens vary. Reject bowed, wet or knotty ones, and check the doors again after a month.",
     "Seam leakage: assumed the same as the aluminium design. Wood may leak more; test with a torch and smoke.",
     "Hinges, catches and threaded inserts: no published load ratings.",
+    "Thrown pieces: plywood strength against impact and the turn buttons are estimates. Stay clear of the back and right side while cutting, and wear eye protection.",
     "E-stop reach: stand where you work and check you can hit it with every door open.",
     "Noise and dust escape: not simulated. 6 mm plywood blocks less sound than 9 mm.",
     "Fire: wood dust and a wooden box. Never run it unattended, and keep an extinguisher by the exit.",
     "Table: its strength is not modelled.",
 ]
 
-__all__ = ["WOOD_PHYSICAL_ONLY", "pack_lengths", "pack_sheets", "plywood_bom_lines", "plywood_invariants", "plywood_steps"]
+__all__ = ["WOOD_PHYSICAL_ONLY", "pack_lengths", "pack_sheets", "plywood_bom_lines", "plywood_invariants", "plywood_steps", "without_glue"]

@@ -37,7 +37,7 @@ measurements (14 for plywood) that must be made on the real machine and only the
      (order-grade design).
    - Any solver reset fails the check instead of being reported as a result.
 3. **Explicit Invariants, Ablations & A/B Benchmarking** (`enclosure_v4/scoring.py`):
-   - 15 hard gates for concepts, 29 for the aluminium design and 32 for the plywood one, plus advisories, spanning structure, dynamics, geometry,
+   - 15 hard gates for concepts, 29 for the aluminium design and 34 for the plywood one, plus advisories, spanning structure, dynamics, geometry,
      4×4 workpiece loading, right-wall passive baffled airflow (`>= 2× hose bore`),
      hose headroom/drag, and mounting complexity.
    - Portugal/EU `[min, nominal, max]` EUR BOM estimates with explicit

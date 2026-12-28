@@ -240,9 +240,16 @@ def _fastener_slip_modulus(density: float, scenario: Scenario, diameter: float =
     return density**1.5 * diameter / 23.0 * {"conservative": 0.35, "nominal": 1.0, "stiff": 2.0, "rigid": 2.0}[scenario]
 
 
+# Wood glue along a sheet edge, per screw pitch: 45 mm wide batten, layer 0.5 mm thick with 100 MPa shear modulus.
+# The scenarios differ in how much of the line actually bonded. All assumed.
+GLUE_WIDTH_MM, GLUE_K = 45.0, 100.0 / 0.5  # mm, N/mm per mm2
+GLUE_BONDED: dict[Scenario, float] = {"conservative": 0.3, "nominal": 0.7, "stiff": 1.0, "rigid": 1.0}
+GLUE_SHEAR_MPA = 1.0  # limited by plywood rolling shear, not by the glue
+
+
 def panel_racking_stiffness(
     G: float, t: float, width: float, height: float, scenario: Scenario, spacing: float | None, density: float,
-    diameter: float = 6.0,
+    diameter: float = 6.0, k_fastener: float | None = None,
 ) -> float:
     """In-plane shear stiffness (N/mm) of one sheathing panel.
 
@@ -253,7 +260,7 @@ def panel_racking_stiffness(
     k_panel = G * t * width / height
     if spacing is None:
         return {"conservative": 0.18, "nominal": 0.35, "stiff": 0.50, "rigid": 0.65}[scenario] * k_panel
-    k_ser = _fastener_slip_modulus(density, scenario, diameter)
+    k_ser = k_fastener or _fastener_slip_modulus(density, scenario, diameter)
     k_fast = width * k_ser / (2.0 * spacing * (1.0 + height / width))
     return 1.0 / (1.0 / k_panel + 1.0 / k_fast)
 
@@ -396,8 +403,11 @@ def _assemble_frame_system(design: DesignGraph, scenario: Scenario) -> FrameSyst
         # Per-fastener spring, softened so the sheet's own shear flexibility is included.
         screw = sheet_fastener(fg.fastener_catalog_id)
         rho = math.sqrt(spec.density_kg_per_m3 * PINE_DENSITY) if screw.into_wood else spec.density_kg_per_m3
-        k_ser = _fastener_slip_modulus(rho, scenario, screw.diameter_mm)
-        ratio = panel_racking_stiffness(spec.g_mpa, pnl.thickness_mm, w, h, scenario, fg.max_spacing_mm, rho, screw.diameter_mm) / (
+        k_ser, limit_n = _fastener_slip_modulus(rho, scenario, screw.diameter_mm), screw.slip_load_n
+        if fg.glued:
+            bond = GLUE_WIDTH_MM * fg.max_spacing_mm * GLUE_BONDED[scenario]
+            k_ser, limit_n = max(k_ser, bond * GLUE_K), max(limit_n, bond * GLUE_SHEAR_MPA)
+        ratio = panel_racking_stiffness(spec.g_mpa, pnl.thickness_mm, w, h, scenario, fg.max_spacing_mm, rho, screw.diameter_mm, k_ser) / (
             w * k_ser / (2.0 * fg.max_spacing_mm * (1.0 + h / w))
         )
         bars = np.array(sorted({i for bid, c in beam_nodes.items() if _bar_id(bid) in fg.into_part_ids for i in c}))
@@ -418,7 +428,7 @@ def _assemble_frame_system(design: DesignGraph, scenario: Scenario) -> FrameSyst
             ties.append((i, kt / n, B))
         for k in range(3):
             M[base + k, base + k] += 1e-9
-        sheets.append(Sheet(pnl.id, base, ties, (ax[0], ax[1]), screw.slip_load_n))
+        sheets.append(Sheet(pnl.id, base, ties, (ax[0], ax[1]), limit_n))
 
     for d in design.doors:
         for i in _door_support_nodes(design, d, beam_nodes, xyz):

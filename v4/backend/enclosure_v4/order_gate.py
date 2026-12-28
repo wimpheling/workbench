@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from .catalog import sheet_fastener
+from .fea import run_fea
+from .impact import impact_invariants
 from .plywood import is_plywood
-from .plywood_gate import WOOD_PHYSICAL_ONLY, plywood_invariants
+from .plywood_gate import WOOD_PHYSICAL_ONLY, plywood_invariants, without_glue
 from .schema import (
     AirflowReport,
     DesignGraph,
@@ -55,6 +57,8 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
 
     clr = design.clearance
     wood = is_plywood(design.variant)
+    # Wood sheets are glued as well as screwed; screw loads are judged as if the glue were gone.
+    bare = run_fea(without_glue(design)) if wood else fea
 
     def none_of(cid: str, cat: str, title: str, items: list[str], ok_msg: str, prov: str = "verified-spec") -> None:
         check(cid, cat, "hard", title, float(len(items)), 0.0, "issues", "<=", prov, ok_msg if not items else "; ".join(items[:4]))
@@ -68,7 +72,7 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
     none_of("ORD-04", "geometry", "Machine travel envelope is clear of every part", clr.machine_conflicts,
             "Nothing enters the assumed machine travel envelope.", "assumed")
     if wood:
-        out += plywood_invariants(design)
+        out += plywood_invariants(design, bare)
     else:
         bite, pane = worst_bite(design, fea)
         check("ORD-05", "geometry", "hard", "Polycarbonate stays in its slots (cold, badly cut, under suction)", bite, MIN_BITE, "mm", ">=",
@@ -93,7 +97,7 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
     check("DYN-04", "dynamics", "advisory", "Pull to open a hinged door with the vacuum running", vac, 90.0, "N", "<=", "assumed",
           f"Peak pull {vac:.0f} N against suction and the magnetic catch.")
     slip = sheet_fastener(next(f.fastener_catalog_id for f in design.fixings if f.clamps_part_id.startswith("wall-"))).slip_load_n
-    fast = max(lc.panel_fastener_utilization for lc in fea.load_cases)
+    fast = max(lc.panel_fastener_utilization for lc in bare.load_cases)
     check("STR-08", "structure", "hard", "Most loaded panel screw against joint slip", fast * 100, SCREW_SLIP_MIN * 100, "%", "<=", "assumed",
           f"Worst screw carries {fast*100:.0f}% of an assumed {slip:.0f} N limit.")
     anchors = len({p.id.split("-")[3] for p in design.visual_parts if p.id.startswith("hw-table-anchor-")})
@@ -106,6 +110,7 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
           f"Up to {rise:.0f} K above the room with the router at full input power.")
     diverged = [t.door_id for t in mj.door_tests if not t.solver_stable] + ([] if mj.hose_test.solver_stable else ["hose"])
     resid = max(lc.equilibrium_residual for lc in fea.load_cases)
+    out += impact_invariants(design)
     none_of("SOL-01", "solver", "Simulations stayed stable and in equilibrium", diverged,
             f"No solver resets; worst force residual {resid:.0e} of the applied load.")
     return out

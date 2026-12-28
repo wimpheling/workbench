@@ -279,6 +279,7 @@ class FixingGroup(BaseModel):
     into_part_ids: list[str]
     points_mm: list[tuple[float, float, float]]
     max_spacing_mm: float
+    glued: bool = False  # sheet also bonded along every bar it is screwed to
     screw_length_mm: float = 0.0
     stack_mm: float = 0.0
     note: str = ""
@@ -309,7 +310,7 @@ class AccessoryMount(BaseModel):
     id: str
     part_id: str
     host_part_id: str
-    kind: Literal["bolt", "wood-screw", "strap", "hole-fit"]
+    kind: Literal["bolt", "wood-screw", "strap", "hole-fit", "glue"]
     points_mm: list[tuple[float, float, float]] = Field(min_length=1)
     hole_mm: float = Field(description="Hole drilled in the host sheet; 0 = drill from the real part or no hole.")
     standoff_mm: float = 0.0
