@@ -1,7 +1,7 @@
 # Order evidence: `hybrid-3060-hinged`
 
 What the order-grade design rests on, and how far each number can be trusted.
-This and the plywood alternative ([PLYWOOD.md](PLYWOOD.md)) have `detail_level: "order"`.
+This and the two plywood variants ([PLYWOOD.md](PLYWOOD.md)) have `detail_level: "order"`.
 Every other preset is a comparison concept and can never pass the order gate.
 
 ## Measured or read from a supplier file

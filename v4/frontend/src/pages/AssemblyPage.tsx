@@ -122,11 +122,23 @@ const PLYWOOD_CHECKS: Record<number, string[]> = {
   ],
 };
 
+const DOUBLE_WALL_CHECKS: Record<number, string[]> = {
+  3: [
+    "Glue the second layer inside every fixed wall, over the whole face, and clamp it until dry",
+    "Check the filter window and the 70 mm relief opening line up with the outer sheet",
+  ],
+  4: ["Drill through both layers and use bolts 6 mm longer"],
+  5: ["Glue the second layer inside both rear panels and check they still lift off freely"],
+};
+
 function getWorkshopChecksForStep(step: number, ev: VariantEvaluation): CheckItem[] {
   const v = ev.design.variant;
   const wood = v.frame_profile === "pine-4545";
-  const fixed = wood ? PLYWOOD_CHECKS[step] : ORDER_CHECKS[step];
-  if (v.detail_level === "order" && fixed) {
+  const double = v.wall_material === "wood-6mm-double";
+  const fixed = wood
+    ? [...(PLYWOOD_CHECKS[step] ?? []), ...(double ? DOUBLE_WALL_CHECKS[step] ?? [] : [])]
+    : ORDER_CHECKS[step];
+  if (v.detail_level === "order" && fixed?.length) {
     return fixed.map((label, i) => ({ id: `${wood ? "w" : "o"}${step}-${i}`, label }));
   }
   switch (step) {

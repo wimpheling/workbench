@@ -98,8 +98,8 @@ export default function EvalsPage(props: EvalsPageProps) {
   }
 
   // The plywood design is one complete set of parts: choosing any piece of it loads all of it, and leaving it loads the aluminium set.
-  function presetOf(wood: boolean) {
-    const id = wood ? "plywood-pine" : "hybrid-3060-hinged";
+  function presetOf(wood: boolean, double = false) {
+    const id = wood ? (double ? "plywood-pine-double" : "plywood-pine") : "hybrid-3060-hinged";
     return props.evaluations.find((e) => e.design.variant.id === id)?.design.variant;
   }
 
@@ -108,10 +108,11 @@ export default function EvalsPage(props: EvalsPageProps) {
       const next = { ...prev, [key]: value };
       const wasWood = prev.frame_profile === "pine-4545";
       const pieces: (keyof VariantSpec)[] = ["frame_profile", "joinery", "front_doors", "side_access", "hinge_class", "roof_style", "wall_material", "hose_system"];
-      const wood = presetOf(true);
+      const double = (key === "wall_material" ? value : prev.wall_material) === "wood-6mm-double";
+      const wood = presetOf(true, double);
       if (!wood || !pieces.includes(key)) return next;
       const own: (keyof VariantSpec)[] = ["frame_profile", "joinery", "front_doors", "side_access", "hinge_class"];
-      const isWood = wasWood ? value === wood[key] : own.includes(key) && value === wood[key];
+      const isWood = value === wood[key] && (wasWood || own.includes(key) || (key === "wall_material" && double));
       if (!wasWood && !isWood) return next;
       const set = isWood ? wood : presetOf(false);
       if (!set) return next;

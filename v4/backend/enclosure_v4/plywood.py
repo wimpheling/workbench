@@ -25,7 +25,16 @@ from .geometry_checks import (
     part_boxes,
     swept_collisions,
 )
-from .order_detail import IVec, Vec, _Builder, _spaced, mount_holes, panel_holes, panel_local
+from .order_detail import (
+    IVec,
+    Vec,
+    _Builder,
+    _spaced,
+    mount_holes,
+    panel_axes,
+    panel_holes,
+    panel_local,
+)
 from .schema import (
     BeamMember,
     ConnectorSpec,
@@ -34,6 +43,7 @@ from .schema import (
     FixingGroup,
     JointConnection,
     Node3D,
+    PanelElement,
     VariantSpec,
     VisualPart,
 )
@@ -69,6 +79,11 @@ def is_plywood(variant: VariantSpec) -> bool:
     return variant.frame_profile == "pine-4545"
 
 
+def is_double(variant: VariantSpec) -> bool:
+    """A second layer glued inside every fixed wall and rear panel, not only beside the operator."""
+    return variant.wall_material == "wood-6mm-double"
+
+
 def _sorted_box(a: Vec, b: Vec) -> tuple[Vec, Vec]:
     lo, hi = np.minimum(a, b), np.maximum(a, b)
     return (float(lo[0]), float(lo[1]), float(lo[2])), (float(hi[0]), float(hi[1]), float(hi[2]))
@@ -79,6 +94,7 @@ class _Wood(_Builder):
         d = variant.dimensions
         super().__init__(d, 0.0, 0.0, 0.0)
         self.variant, self.base = variant, base
+        self.double = is_double(variant)
         self.nodes: dict[str, Node3D] = {}
         self.beams: list[BeamMember] = []
         self.y_beam = base.hose.boom_pivot_xy_mm[1]
@@ -281,6 +297,27 @@ class _Wood(_Builder):
             id=f"fix-{pid}", fastener_catalog_id="WOOD-SCREW-4X35", clamps_part_id=pid, into_part_ids=sorted({n for _, n in us + vs} | set(corners)), points_mm=pts,
             max_spacing_mm=SCREW_STEP, screw_length_mm=SCREW_LENGTH["WOOD-SCREW-4X35"], stack_mm=T, glued=True, note="Glue along every batten, on bare wood"))
 
+    def liner(self, host: str, tag: str, lo: Vec, hi: Vec, normal: str, assembly: str, explode: Vec, name: str = "Second 6 mm layer, glued inside the wall",
+              openings: tuple[tuple[Vec, float, float], ...] = (), motion: str = "static") -> str:
+        """Second sheet on the inside face of `host`. Openings are (centre, width, height), or (centre, diameter, 0) for a round one."""
+        lid = f"liner-{host}-{tag}"
+        self.panel(lid, name, PLY, lo, hi, normal, assembly, PLY_COLOR, explode, motion=motion)
+        cuts: list[dict[str, float]] = []
+        for at, w, h in openings:
+            u, v = panel_local(self.out.panels[-1], at)
+            cuts.append({"kind": 0.0 if h else 1.0, "cx": round(u, 1), "cy": round(v, 1), **({"w": w, "h": h} if h else {"d": w})})
+        self.out.panels[-1] = self.out.panels[-1].model_copy(update={"cutouts_mm": cuts})
+        k = "xyz".index(normal)
+        face = self.part_named(host)
+        inner = face.center_mm[k] - face.size_mm[k] / 2 if face.center_mm[k] > 0 else face.center_mm[k] + face.size_mm[k] / 2
+        iu = 1 - k
+        pts: list[Vec] = [(inner, u, z) if k == 0 else (u, inner, z) for u in (lo[iu] + 20, hi[iu] - 20) for z in (lo[2] + 20, hi[2] - 20)]
+        self.mount(lid, host, "glue", pts, 0.0, 0.0, "Glue the whole face and weight or clamp it until dry")
+        return lid
+
+    def part_named(self, pid: str) -> VisualPart:
+        return next(p for p in self.out.parts if p.id == pid)
+
     def sheets(self) -> None:
         W, D, H, c, yb, xb = self.W, self.D, self.H, B / 2, self.y_beam, self.x_back
         z0, z1 = -B, self.z_bar
@@ -297,10 +334,8 @@ class _Wood(_Builder):
                    zs("left", "left-front"), (yb - BEAM_H / 2, low), (-240.0, 0.0, 0.0))
         # Second layer beside the operator. The 5 mm margin clears the steel angles lying on the battens.
         for tag, za, zb in (("low", 0.0, low), ("up", low + B, H)):
-            lid = f"liner-wall-left-front-{tag}"
-            lo, hi = (-B, 5.0, za + 5), (-B + T, yb - BEAM_H / 2 - 5, zb - 5)
-            self.panel(lid, "Second 6 mm layer, glued inside the wall beside the operator", PLY, lo, hi, "x", "walls", PLY_COLOR, (-160.0, 0.0, 0.0))
-            self.mount(lid, "wall-left-front", "glue", [(-B, y, z) for y in (lo[1] + 20, hi[1] - 20) for z in (lo[2] + 20, hi[2] - 20)], 0.0, 0.0, "Glue the whole face and weight or clamp it until dry")
+            self.liner("wall-left-front", tag, (-B, 5.0, za + 5), (-B + T, yb - BEAM_H / 2 - 5, zb - 5), "x", "walls", (-160.0, 0.0, 0.0),
+                       "Second 6 mm layer, glued inside the wall beside the operator")
         self.sheet("wall-right-front", "Right fixed wall, front (60 mm relief hole)", (W + B, -B, z0), (W + B + T, yb, z1), "x", "walls",
                    [(-c, "post-fr"), (yb - 11, "post-right-mid")], zs("right", "right-front"), (yb - c, low), (240.0, 0.0, 0.0), [relief])
         y_in, z_in = self.part_of("airflow-right-inlet-hood").center_mm[1:]
@@ -310,6 +345,18 @@ class _Wood(_Builder):
         xw = xb + 0.0 - 2.0
         self.sheet("wall-back-left", "Back fixed wall (controller, E-stop and cable entry)", (-B, D + B, z0), (xw, D + B + T, z1), "y", "walls",
                    [(-c, "post-rl"), (xw - 14, "post-back-mid")], zs("back", "back-left"), (xb - BEAM_H / 2, low), (0.0, 240.0, 0.0))
+        if self.double:
+            xo, yo = W + B, D + B
+            g4 = self.part_of("airflow-inlet-g4-cassette")
+            # The filter holder stays on the outer sheet, inside a window with 5 mm to spare all round.
+            window = ((xo, g4.center_mm[1], g4.center_mm[2]), g4.size_mm[1] + 10.0, g4.size_mm[2] + 10.0)
+            for tag, za, zb in (("low", 0.0, low), ("up", low + B, H)):
+                up = tag == "up"
+                self.liner("wall-right-front", tag, (xo - T, 5.0, za + 5), (xo, yb - c - 5, zb - 5), "x", "walls", (160.0, 0.0, 0.0),
+                           openings=(((xo, 430.0, 900.0), 70.0, 0.0),) if up else ())
+                self.liner("wall-right-rear", tag, (xo - T, yb + c + 5, za + 5), (xo, D - 5, zb - 5), "x", "walls", (160.0, 0.0, 0.0), openings=() if up else (window,))
+                self.liner("wall-back-left", tag, (5.0, yo - T, za + 5), (xb - BEAM_H / 2 - 5, yo, zb - 5), "y", "walls", (0.0, 160.0, 0.0),
+                           openings=() if up else (((self.x_grommet, yo, 100.0), 74.0, 74.0),))
         # Roof halves meet on the beam and cover the top edges of the walls.
         rib_x = [(x, f"rafter-{i}-{{}}") for i, x in enumerate(self.rafters)]
         for s, ya, yc, edge, meet in (("f", -B, yb, (-c, "rail-front-top"), (yb - 11, "roof-bar-0")), ("r", yb, D + B + T, (D + c, "rail-back-top"), (yb + 11, "roof-bar-0"))):
@@ -323,6 +370,11 @@ class _Wood(_Builder):
                        (W / 3 - B, yb - c if s == "f" else D - yb - c), (0.0, 0.0, 260.0), hole, corners=(f"post-{s}l", f"post-{s}r"))
         self.part("airflow-relief-mesh", "Mesh over the 60 mm relief hole, never filtered", "hardware", "walls", (W + B + T, 394.0, 864.0), (W + B + T + 1.5, 466.0, 936.0),
                   color="#64748b", catalog_id="RELIEF-MESH-60", mass_kg=0.02, provenance="assumed", explode_dir=(300.0, 0.0, 0.0))
+
+    @property
+    def x_grommet(self) -> float:
+        # A second layer needs a wider hole round the grommet's flange, so it moves away from the post.
+        return self.x_back - BEAM_H / 2 - (80.0 if self.double else 40.0)
 
     @property
     def roof_hole(self) -> tuple[float, float]:
@@ -472,6 +524,12 @@ class _Wood(_Builder):
             self.panel(pid, f"Lift-off rear panel, {did[5:]}", PLY, (x0, y0, za), (x1, y1, zb), "y", "back-right", PLY_COLOR, ex, motion=mg)
             self.out.panels[-1] = self.out.panels[-1].model_copy(update={"free_span_mm": (x1 - x0 - 2 * h, seam)})
             ids, mass = [pid], self.out.parts[-1].mass_kg
+            if self.double:
+                # Sits inside the opening with 8 mm to spare, and clear of the seam batten.
+                lz = (seam + B / 2 + 8, H - 8) if order == 1 else (8.0, seam - B / 2 - 4)
+                ids.append(self.liner(pid, "in", (xb + BEAM_H / 2 + 8, y0 - T, lz[0]), (W - 8, y0, lz[1]), "y", "back-right", (0.0, 280.0, 0.0),
+                                      "Second 6 mm layer, glued inside the rear panel", motion=mg))
+                mass += self.out.parts[-1].mass_kg
             zs = (za + 40, zb - 40)
             knobs = [(x, y1, z) for x in (x0 + k, x1 - k) for z in zs]
             for i, (x, y, z) in enumerate(knobs):
@@ -510,7 +568,7 @@ class _Wood(_Builder):
         roof = self.z_bar + T - max(p.center_mm[2] + p.size_mm[2] / 2 for p in self.base.panels if p.id.startswith("roof-panel-"))
         hx, hy = self.roof_hole
         shift: dict[str, Vec] = {
-            "elec-": (-40.0, d_out, 0.0), "elec-stop-cradle": (0.0, d_out, 0.0), "elec-cable-grommet": (self.x_back - BEAM_H / 2 - 40.0 - self.part_of("elec-cable-grommet").center_mm[0], d_out, 0.0),
+            "elec-": (-40.0, d_out, 0.0), "elec-stop-cradle": (0.0, d_out, 0.0), "elec-cable-grommet": (self.x_grommet - self.part_of("elec-cable-grommet").center_mm[0], d_out, 0.0),
             "airflow-inlet-tpu": (dx_out, 0.0, 0.0), "airflow-right": (dx_out, 0.0, 0.0), "airflow-inlet-g4": (dx_out - T + PANELS["PLY-9MM"].thickness_mm, 0.0, 0.0),
             "hose-boom": (0.0, 0.0, drop), "hose-roof": (hx - old[0], hy - old[1], roof), "ref-": (0.0, 0.0, self.dz_table),
         }
@@ -531,10 +589,9 @@ class _Wood(_Builder):
         for m in self.base.mounts:
             if (d := delta(m.part_id)) is not None:
                 self.out.mounts.append(m.model_copy(update={"points_mm": [add(pt, d) for pt in m.points_mm]}))
-        gx = self.x_back - BEAM_H / 2 - 40.0
         for i, w in enumerate(self.out.panels):
             if w.id == "wall-back-left":
-                u, v = panel_local(w, (gx, 0.0, 100.0))
+                u, v = panel_local(w, (self.x_grommet, 0.0, 100.0))
                 self.out.panels[i] = w.model_copy(update={"cutouts_mm": [{"kind": 1.0, "cx": round(u, 1), "cy": round(v, 1), "d": 50.0}]})
         if (mc := self.base.machine) is not None:
             self.out.machine = mc.model_copy(update={"table_z_mm": mc.table_z_mm + self.dz_table, "top_z_mm": round(mc.top_z_mm + self.dz_table, 1)})
@@ -555,6 +612,23 @@ def _bar_hit(p: VisualPart, pt: Vec, k: int) -> float:
     return min(p.size_mm[i] / 2 - abs(pt[i] - p.center_mm[i]) for i in range(3) if i != k)
 
 
+def in_opening(panel: PanelElement, p: VisualPart) -> bool:
+    """True if the part passes through one of the sheet's openings without touching its edge."""
+    u, v = panel_axes(panel)
+    cu, cv = panel_local(panel, p.center_mm)
+    for c in panel.cutouts_mm:
+        du, dv = abs(cu - c["cx"]) + p.size_mm[u] / 2, abs(cv - c["cy"]) + p.size_mm[v] / 2
+        if c["kind"] == 0:
+            clear = du <= c["w"] / 2 and dv <= c["h"] / 2
+        elif p.shape == "cylinder":
+            clear = math.hypot(cu - c["cx"], cv - c["cy"]) + max(p.size_mm[u], p.size_mm[v]) / 2 <= c["d"] / 2
+        else:
+            clear = math.hypot(du, dv) <= c["d"] / 2
+        if clear:
+            return True
+    return False
+
+
 MIN_PLY_EDGE = 10.0
 MIN_PINE_EDGE = 10.0  # 2.5 screw diameters, drilled
 MIN_PENETRATION = 24.0  # six screw diameters
@@ -566,10 +640,13 @@ def audit_plywood(design: DesignGraph) -> GeometryAudit:
     by_id = {p.id: p for p in phys}
     boxes = {p.id: part_boxes(p, {}) for p in phys}
     in_hole = {frozenset((m.part_id, m.host_part_id)) for m in design.mounts if m.kind == "hole-fit"}
+    liners = {p.id: p for p in design.panels if p.id.startswith("liner-")}
     static = []
     for i, a in enumerate(phys):
         for b in phys[i + 1:]:
             o = np.minimum(boxes[a.id][0][1], boxes[b.id][0][1]) - np.maximum(boxes[a.id][0][0], boxes[b.id][0][0])
+            if float(o.min()) > TOL and any(x.id in liners and in_opening(liners[x.id], y) for x, y in ((a, b), (b, a))):
+                continue
             if float(o.min()) > TOL and frozenset((a.id, b.id)) not in in_hole and not ("-hinge-" in a.id and a.id.rsplit("-", 1)[0] == b.id.rsplit("-", 1)[0]):
                 static.append(f"{a.id} <-> {b.id} ({o[0]:.1f}x{o[1]:.1f}x{o[2]:.1f} mm)")
 
@@ -651,4 +728,4 @@ def compile_plywood(variant: VariantSpec, base: DesignGraph) -> DesignGraph:
         "seating_issues": res.unseated, "mounting_issues": res.unmounted, "fixing_issues": res.unfixed + res.unsupported})})
 
 
-__all__ = ["cut_length_mm", "audit_plywood", "compile_plywood", "is_plywood"]
+__all__ = ["cut_length_mm", "audit_plywood", "compile_plywood", "in_opening", "is_double", "is_plywood"]

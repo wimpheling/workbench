@@ -37,7 +37,7 @@ RoofStyleChoice = Literal[
     "four-panel-clamped",
     "six-panel-bolted",
 ]
-WallMaterialChoice = Literal["wood-6mm", "plywood-9mm", "plywood-12mm"]
+WallMaterialChoice = Literal["wood-6mm", "wood-6mm-double", "plywood-9mm", "plywood-12mm"]
 HoseSystemChoice = Literal["straight-placeholder", "overhead-boom", "xy-trolley"]
 HingeClassChoice = Literal["cfg-3030-pa6", "metal-heavy-duty", "steel-butt"]
 
@@ -146,8 +146,9 @@ class VariantSpec(BaseModel):
             "side_access": "left-pair-rear-panels", "hinge_class": "steel-butt",
         }
         chosen = [k for k, v in wood.items() if getattr(self, k) == v]
-        if chosen:
-            fixed = {**wood, "roof_style": "two-panel-bolted", "wall_material": "wood-6mm", "hose_system": "overhead-boom", "detail_level": "order"}
+        double = self.wall_material == "wood-6mm-double"
+        if chosen or double:
+            fixed = {**wood, "roof_style": "two-panel-bolted", "wall_material": "wood-6mm-double" if double else "wood-6mm", "hose_system": "overhead-boom", "detail_level": "order"}
             wrong = [k for k, v in fixed.items() if getattr(self, k) != v]
             if wrong:
                 raise ValueError(f"The plywood design is one fixed set of choices; these do not belong to it: {', '.join(wrong)}")

@@ -1504,6 +1504,7 @@
           "default": "plywood-9mm",
           "enum": [
             "wood-6mm",
+            "wood-6mm-double",
             "plywood-9mm",
             "plywood-12mm"
           ],

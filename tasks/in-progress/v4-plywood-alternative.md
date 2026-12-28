@@ -23,6 +23,9 @@ replace the aluminium design.
   layer on the wall beside the operator.
 - Follow-up: each front door has a middle rail, which stops the clear sheets bowing and drumming.
   The price is now EUR 1055.
+- Follow-up: `plywood-pine-double` is a separate variant with a second layer on every wall and rear
+  panel (EUR 1117, 119 kg). Building it showed that suction was counted on both layers; it is now
+  counted once, which also corrects the single-layer design's screws-only safety factor to 1.85.
 - Results, assumptions and limits are in `v4/docs/PLYWOOD.md`.
 
 ## Implementation plan
@@ -36,12 +39,13 @@ replace the aluminium design.
   - [x] Cross-check the bare frame in PyNite
 - [x] Add it to the app without changing the aluminium design
 - [x] Count sheet glue, simulate thrown pieces and fix what that found
+- [x] Add the double-wall variant without changing the single-layer one
 - [x] Run backend, frontend and browser checks
 - [ ] Enter the 14 real measurements and test one glued corner before buying
 
 ## Open questions / blockers
 
 - [ ] Real batten size, table size and machine measurements are still unknown.
-- [ ] Impact strength of the single-layer 6 mm walls is unproven.
+- [ ] Impact strength of the 6 mm plywood is unproven, in one layer or two.
 - [ ] The aluminium design needs positive door latches if it is chosen.
 - [ ] Prices are estimates until quoted.

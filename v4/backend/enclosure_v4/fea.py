@@ -528,10 +528,10 @@ def _open_door_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, extra_
 
 
 def _suction_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, pressure_pa: float) -> None:
-    """Inward pressure on every roof, wall and door surface."""
+    """Inward pressure on every roof, wall and door surface. A second layer shares the first one's load."""
     centre = fs.xyz.mean(axis=0)
     for pnl in design.panels:
-        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop", "left-stop", "elec-")):
+        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop", "left-stop", "elec-", "liner-")):
             continue
         k = "xyz".index(pnl.normal_axis)
         area = float(np.prod([pnl.size_mm[i] for i in range(3) if i != k])) / 1e6

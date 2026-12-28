@@ -8,8 +8,9 @@ imperative design), `v4/` compiles a declarative typed schema (`v4/schema/`)
 into two real physical solvers, cost & mountability scoring, and fabrication
 exports. The order-grade design takes about 7 s, concepts about 1 s:
 
-**Two designs are order-grade:** `hybrid-3060-hinged` (aluminium) and the cheaper
-alternative `plywood-pine` (45 mm pine battens and 6 mm plywood). Their brackets,
+**Three designs are order-grade:** `hybrid-3060-hinged` (aluminium), the cheaper
+alternative `plywood-pine` (45 mm pine battens and 6 mm plywood), and `plywood-pine-double`,
+the same with a second plywood layer on every wall and rear panel. Their brackets,
 fixings, doors and accessory mounts are modelled and gated. The other presets are
 comparison concepts. See [docs/PLYWOOD.md](docs/PLYWOOD.md) for the plywood design. See [docs/ORDER_EVIDENCE.md](docs/ORDER_EVIDENCE.md) for sources,
 assumptions and design changes. The **Can I order this?** panel takes the 13
@@ -37,7 +38,7 @@ measurements (14 for plywood) that must be made on the real machine and only the
      (order-grade design).
    - Any solver reset fails the check instead of being reported as a result.
 3. **Explicit Invariants, Ablations & A/B Benchmarking** (`enclosure_v4/scoring.py`):
-   - 15 hard gates for concepts, 29 for the aluminium design and 34 for the plywood one, plus advisories, spanning structure, dynamics, geometry,
+   - 15 hard gates for concepts, 29 for the aluminium design and 34 for the plywood ones, plus advisories, spanning structure, dynamics, geometry,
      4×4 workpiece loading, right-wall passive baffled airflow (`>= 2× hose bore`),
      hose headroom/drag, and mounting complexity.
    - Portugal/EU `[min, nominal, max]` EUR BOM estimates with explicit

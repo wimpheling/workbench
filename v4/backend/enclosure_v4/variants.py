@@ -67,6 +67,25 @@ PRESET_VARIANTS: list[VariantSpec] = [
         detail_level="order",
     ),
     VariantSpec(
+        id="plywood-pine-double",
+        name="Pine + Double Plywood Walls · Overlay Doors · Rear Lift-Off Panels (1080mm)",
+        description=(
+            "The pine and plywood design with a second 6 mm layer glued inside every fixed wall and both rear panels, "
+            "to resist thrown pieces better. The frame, doors and roof are the same as the single-layer design."
+        ),
+        dimensions=EnclosureDimensions(height_mm=1080.0, left_wall_clearance_mm=800.0, rear_wall_clearance_mm=350.0),
+        frame_profile="pine-4545",
+        joinery="screwed-angles",
+        front_doors="polycarb-4mm-overlay",
+        side_access="left-pair-rear-panels",
+        roof_style="two-panel-bolted",
+        wall_material="wood-6mm-double",
+        hose_system="overhead-boom",
+        hinge_class="steel-butt",
+        include_shear_walls=True,
+        detail_level="order",
+    ),
+    VariantSpec(
         id="hybrid-3060-sliding",
         name="3060 Frame · Exterior Sliding Doors · 1-Beam Roof (1080mm)",
         description=(

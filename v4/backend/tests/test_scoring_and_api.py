@@ -142,7 +142,7 @@ def test_fastapi_endpoints_and_validation():
 
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json()["version"] == "4.4.0"
+    assert r.json()["version"] == "4.5.0"
 
     r_vars = client.get("/api/variants")
     assert r_vars.status_code == 200
@@ -153,7 +153,7 @@ def test_fastapi_endpoints_and_validation():
     assert r_eval.status_code == 200
     assert r_eval.json()["scorecard"]["all_hard_passed"] is True
 
-    for vid in ("hybrid-3060-liftoff-framed", "hybrid-3060-liftoff-vhb", "hybrid-3060-sliding", "hybrid-3060-hinged", "plywood-pine"):
+    for vid in ("hybrid-3060-liftoff-framed", "hybrid-3060-liftoff-vhb", "hybrid-3060-sliding", "hybrid-3060-hinged", "plywood-pine", "plywood-pine-double"):
         rv = client.get(f"/api/evaluate/{vid}")
         assert rv.status_code == 200
         assert rv.json()["scorecard"]["all_hard_passed"] is True

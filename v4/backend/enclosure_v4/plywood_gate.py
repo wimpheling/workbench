@@ -7,7 +7,17 @@ from collections import defaultdict
 
 from .airflow import seam_length_m
 from .catalog import HINGES, JOINTS, MISC_HARDWARE, PANELS, PINE_E, PINE_FM, PROFILES
-from .plywood import FOAM, FOAM_FREE, LEAF_GAP, LEAF_T, PC_HOLE, SCREW_D, B, cut_length_mm
+from .plywood import (
+    FOAM,
+    FOAM_FREE,
+    LEAF_GAP,
+    LEAF_T,
+    PC_HOLE,
+    SCREW_D,
+    B,
+    cut_length_mm,
+    is_double,
+)
 from .schema import AssemblyStep, BomLineItem, DesignGraph, FeaReport, InvariantResult, RangeValue
 
 STOCK_MM = 2400.0
@@ -173,7 +183,7 @@ def plywood_bom_lines(design: DesignGraph) -> list[BomLineItem]:
     qty["DOOR-FOAM-M"] += seam_length_m(design) / 4  # under the cover strips and round the fixed sheets where gaps show
     for cid in ("HOSE-ARM-KIT", "HOSE-COLLAR-BASIC", "AIR-INTAKE-LABYRINTH-KIT", "REAR-ELECTRICAL-KIT", "VARNISH-2L5"):
         qty[cid] = 1
-    qty["WOOD-GLUE"] = 3
+    qty["WOOD-GLUE"] = 4 if is_double(design.variant) else 3  # the second layer needs glue over its whole face
     for cid, q in sorted(qty.items()):
         spec = MISC_HARDWARE[cid]
         n = math.ceil(q * 1.1) if spec.category == "fasteners" and q > 20 or cid.endswith("-M") else math.ceil(q)
@@ -187,6 +197,13 @@ def plywood_steps(design: DesignGraph) -> list[AssemblyStep]:
     walls = sum(c for k, c in n.items() if k.startswith("fix-wall-"))
     roof = sum(c for k, c in n.items() if k.startswith("fix-roof-"))
     big = sum(1 for c in design.connectors if c.catalog_id == "ANGLE-90")
+    double = is_double(design.variant)
+    liner = ("Glue the second layer inside every fixed wall, over the whole face, and clamp or weight it until dry. Cut its openings first: 70 mm at the relief hole, "
+             "74 mm square at the cable grommet, and the filter window. The filter holder screws to the outer sheet, inside that window. "
+             if double else "Glue the second layer inside the left wall. ")
+    bolts = ("Drill the mounting holes through both layers after the glue dries, and use bolts 6 mm longer than for a single sheet. Use wide washers inside. "
+             if double else "Use wide washers inside, because 6 mm plywood is thin. ")
+    rear = "Glue the second layer inside each rear panel, 8 mm clear of the opening all round. " if double else ""
     drill = ["Drill driver", "3 mm pilot bit", "Countersink"]
     rows: list[tuple[str, int, int, list[str], str]] = [
         ("Varnish, cut and bolt down the base", 240, 1, [*drill, "Mitre saw", "Square", "Tape measure"],
@@ -196,13 +213,13 @@ def plywood_steps(design: DesignGraph) -> list[AssemblyStep]:
         ("Middle posts, top rails, roof beam and ribs", 240, 2, [*drill, "Clamps", "Spirit level"],
          f"Glue each joint, then fit its long screws and steel angle ({big} large angles in total). The front header and roof beam stand on edge, 95 mm tall. "
          "Glue and screw the two hose-arm blocks to the beam. Check the diagonals of every face before the glue sets."),
-        ("Fixed plywood walls and air inlet", 150, 1, [*drill, "60 mm hole saw", "Jigsaw"],
-         f"Glue and screw the four sheets with {walls} screws at 150 mm. They stop the frame leaning, so leave none out. Spread glue on the whole batten face, on bare wood, and screw within ten minutes. Glue the second layer inside the left wall. Fit the inlet maze, filter and the mesh on the 60 mm relief hole. Never cover that hole."),
+        ("Fixed plywood walls and air inlet", 240 if double else 150, 1, [*drill, "60 mm hole saw", "Jigsaw"],
+         f"Glue and screw the four sheets with {walls} screws at 150 mm. They stop the frame leaning, so leave none out. Spread glue on the whole batten face, on bare wood, and screw within ten minutes. {liner}Fit the inlet maze, filter and the mesh on the 60 mm relief hole. Never cover that hole."),
         ("Controller, E-stop and cables", 45, 1, [*drill],
-         "Both go outside the back wall: the E-stop holder at the rear-left corner, the controller board near the middle. Use wide washers inside, because 6 mm plywood is thin. Do not drill the controller case."),
-        ("Doors and rear panels", 300, 2, [*drill, "8 mm bit", "Clamps"],
+         f"Both go outside the back wall: the E-stop holder at the rear-left corner, the controller board near the middle. {bolts}Do not drill the controller case."),
+        ("Doors and rear panels", 330 if double else 300, 2, [*drill, "8 mm bit", "Clamps"],
          "Half-lap and glue the four door frames on a flat surface; the two front ones have a middle rail. Drill the clear sheets 8 mm and screw them on with soft washers, not too tight. Stick the foam to the frame, hang the doors with a 3 mm gap, then add the cover strips, magnetic catches and two turn buttons per pair. Close the turn buttons before every cut. "
-         "Glue the threaded inserts into the back posts and fit the two rear panels, lower one first."),
+         f"{rear}Glue the threaded inserts into the back posts and fit the two rear panels, lower one first."),
         ("Roof and hose arm", 120, 2, [*drill, "64 mm hole saw"],
          f"Bolt the swivel plate to the blocks under the beam and fit the single 430 mm arm, leaving 850 mm of hose hanging. Glue and screw both roof sheets with {roof} screws: the roof braces the frame."),
         ("Checks before the first cut", 60, 1, ["Tape measure", "Spring scale", "Torch"],

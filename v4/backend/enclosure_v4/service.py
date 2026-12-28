@@ -23,7 +23,7 @@ from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, Varian
 from .scoring import compare_variants
 from .variants import get_preset_by_id, get_preset_variants
 
-app = FastAPI(title="Workbench Enclosure V4", version="4.4.0")
+app = FastAPI(title="Workbench Enclosure V4", version="4.5.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -39,7 +39,7 @@ class CompareRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "4.4.0"}
+    return {"status": "ok", "version": "4.5.0"}
 
 
 @app.get("/api/variants")
@@ -86,6 +86,7 @@ def list_variants() -> dict[str, object]:
             ],
             "wall_material": [
                 {"value": "wood-6mm", "label": "6 mm plywood (non-structural)"},
+                {"value": "wood-6mm-double", "label": "Two glued layers of 6 mm plywood (plywood design)"},
                 {"value": "plywood-9mm", "label": "9 mm birch structural plywood"},
                 {"value": "plywood-12mm", "label": "12 mm birch structural plywood"},
             ],

@@ -1,4 +1,4 @@
-# Plywood alternative: `plywood-pine`
+# Plywood alternative: `plywood-pine` and `plywood-pine-double`
 
 A cheaper, lighter option next to the aluminium `hybrid-3060-hinged`, not a replacement.
 Same clear interior (1674 x 1749 x 1080 mm), machine position, single hose arm, air
@@ -14,6 +14,30 @@ inlet and relief hole. The E-stop and controller stay outside the back wall.
 - Two turn buttons per door pair keep the doors shut if something hits them.
 - Doors close **over** the frame on squeezed foam, so small errors do not matter.
 - Footprint 1776 x 1851 mm. The table must be at least that big.
+
+## Double-wall variant: `plywood-pine-double`
+
+The same enclosure with a second 6 mm layer glued inside every fixed wall and both rear panels,
+to resist thrown pieces better. `plywood-pine` is unchanged and only doubles the wall beside the operator.
+
+| | Single | Double |
+|---|---:|---:|
+| Hard checks passed | 34 of 34 | 34 of 34 |
+| Weakest wall or rear panel against a 100 g offcut, pessimistic | **0.4 times** | 1.7 times |
+| The same at likely plywood strength | 1.2 times | 4.9 times |
+| Lean under a 150 N push | 0.09 mm | 0.09 mm |
+| Structural safety factor | 1.99 | 1.99 |
+| First vibration frequency (limit 12 Hz) | 20.5 Hz | 17.6 Hz |
+| Rear panels, each | 1.8 and 2.2 kg | 3.2 and 3.6 kg |
+| Weight (parts list) | 106 kg | 119 kg |
+| Price (range) | EUR 1055 (704-1585) | EUR 1117 (747-1673) |
+
+- The 1.7 figure needs a sound glue line over the whole face. Two unbonded layers would stop about
+  0.9 times the energy in the pessimistic case.
+- The added stiffness of the second layer is not counted, only its weight, so 17.6 Hz is cautious.
+- Openings are cut for the filter holder, the relief hole and the cable grommet. The grommet moves 40 mm
+  away from the back post. The sheet is single at those openings and in narrow strips beside the battens.
+- **The roof stays a single layer.** Doubling it needs about one more sheet.
 
 ## Results
 
@@ -41,7 +65,7 @@ The frame, door, hose, stability and airflow solvers are the same code. For wood
   10 MPa design bending strength.
 - Sheet screws are 4 mm in wood, with the Eurocode 5 slip formula.
 - **Sheet glue is counted**, assuming only 30 % of each strip bonded in the cautious case. The
-  design must also pass with no glue at all: 0.28 mm of lean, 14.2 Hz, safety factor 1.95.
+  design must also pass with no glue at all: 0.28 mm of lean, 14.2 Hz, safety factor 1.85.
   Glue in the corner joints and door frames is still not counted.
 - Extra checks: clear-sheet expansion, wood swelling against door gaps, foam against bowed
   doors, bending of door edges and the rear seam batten, screw depth and batten edge distance.
@@ -78,6 +102,7 @@ Larger bits throw harder: energy grows with the square of the diameter.
 - These wall figures use pessimistic plywood strength. At likely strength the weakest wall stops
   1.2 times the energy. No published puncture figure for 6 mm plywood was found, so treat
   the right wall, the back and the roof as unproven and stay clear of them while cutting.
+  `plywood-pine-double` improves the walls and rear panels, but not the roof.
 - Clear sheets use 60 J from a [Makrolon 2800 sheet](https://salesplastics.com/wp-content/uploads/2025/08/Covestro-Makrolon®-2800-Polycarbonate.pdf),
   assumed to be for 3 mm, less 30 % for ageing and holes. Published
   [guard tests](https://www.dguv.de/ifa/;/forschung/projektverzeichnis/bia_6054-2.jsp) found
