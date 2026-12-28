@@ -124,8 +124,9 @@ def swept_collisions(design: DesignGraph, conns: dict[str, ConnectorSpec], steps
     for d in design.doors:
         mg = f"{d.id}-a"
         moving = [p for p in phys if p.motion_group == mg and "-hinge-" not in p.id]
-        # The left leaf opens second, so the right one is already out of its way.
-        fixed = [p for p in phys if p.motion_group != mg and not (d.side == "front-left" and p.motion_group == "front-right-a")
+        # Of a pair on one face, the leaf that opens second finds the first already out of its way.
+        gone = {f"{e.id}-a" for e in design.doors if d.opening_order == 2 and e.opening_order == 1 and e.side.split("-")[0] == d.side.split("-")[0]}
+        fixed = [p for p in phys if p.motion_group != mg and p.motion_group not in gone
                  and not p.id.startswith((f"{d.id}-hinge-", f"{d.id}-mag-catch"))]
         if d.mechanism == "lift-off-hatch":
             v = np.array((0.0, LIFT_OFF_MM, 0.0))

@@ -17,6 +17,7 @@ import math
 from .catalog import HINGES, JOINTS, PANELS, PROFILES
 from .geometry_checks import audit
 from .order_detail import OrderDetail, build_order_detail
+from .plywood import compile_plywood, is_plywood
 from .schema import (
     BeamMember,
     DesignGraph,
@@ -166,6 +167,11 @@ def _classify_assembly_step(vp: VisualPart) -> int:
 
 def compile_variant(variant: VariantSpec) -> DesignGraph:
     """Compile a declarative VariantSpec into a complete, detailed DesignGraph."""
+    if is_plywood(variant):
+        from .variants import get_preset_by_id
+
+        donor = get_preset_by_id("hybrid-3060-hinged").model_copy(update={"dimensions": variant.dimensions})
+        return compile_plywood(variant, compile_variant(donor))
     dims = variant.dimensions
     W, D, H = dims.width_mm, dims.depth_mm, dims.height_mm
     post_code, front_hdr_code, side_hdr_code, roof_beam_code, p = _profile_selection(variant)

@@ -14,7 +14,7 @@ import numpy as np
 from scipy import linalg, sparse
 from scipy.sparse.linalg import eigsh
 
-from .catalog import HINGES, PANELS, PROFILES
+from .catalog import HINGES, PANELS, PINE_DENSITY, PROFILES, sheet_fastener
 from .schema import (
     BeamMember,
     DesignGraph,
@@ -210,6 +210,7 @@ class Sheet:
     base_dof: int
     ties: list[tuple[int, float, np.ndarray]]  # (frame node, spring N/mm, 2x9 relative-displacement map)
     axes: tuple[int, int]
+    slip_load_n: float
 
 
 @dataclass(frozen=True)
@@ -230,16 +231,25 @@ class FrameSystem:
 
 
 def _bar_id(beam_id: str) -> str:
+    beam_id = beam_id.split("~")[0]  # "~n" marks FEA pieces of one real bar
     return "-".join(beam_id.split("-")[:3]) if beam_id.startswith(("rail-", "roof-bar-")) else beam_id
 
 
-def _fastener_slip_modulus(density: float, scenario: Scenario) -> float:
-    """EC5 slip modulus of an M6 fixing in panel material (N/mm), widened for clearance holes."""
-    return density**1.5 * 6.0 / 23.0 * {"conservative": 0.35, "nominal": 1.0, "stiff": 2.0, "rigid": 2.0}[scenario]
+def _fastener_slip_modulus(density: float, scenario: Scenario, diameter: float = 6.0) -> float:
+    """EC5 slip modulus of a fixing in panel material (N/mm), widened for clearance holes."""
+    return density**1.5 * diameter / 23.0 * {"conservative": 0.35, "nominal": 1.0, "stiff": 2.0, "rigid": 2.0}[scenario]
+
+
+# Wood glue along a sheet edge, per screw pitch: 45 mm wide batten, layer 0.5 mm thick with 100 MPa shear modulus.
+# The scenarios differ in how much of the line actually bonded. All assumed.
+GLUE_WIDTH_MM, GLUE_K = 45.0, 100.0 / 0.5  # mm, N/mm per mm2
+GLUE_BONDED: dict[Scenario, float] = {"conservative": 0.3, "nominal": 0.7, "stiff": 1.0, "rigid": 1.0}
+GLUE_SHEAR_MPA = 1.0  # limited by plywood rolling shear, not by the glue
 
 
 def panel_racking_stiffness(
-    G: float, t: float, width: float, height: float, scenario: Scenario, spacing: float | None, density: float
+    G: float, t: float, width: float, height: float, scenario: Scenario, spacing: float | None, density: float,
+    diameter: float = 6.0, k_fastener: float | None = None,
 ) -> float:
     """In-plane shear stiffness (N/mm) of one sheathing panel.
 
@@ -250,7 +260,7 @@ def panel_racking_stiffness(
     k_panel = G * t * width / height
     if spacing is None:
         return {"conservative": 0.18, "nominal": 0.35, "stiff": 0.50, "rigid": 0.65}[scenario] * k_panel
-    k_ser = _fastener_slip_modulus(density, scenario)
+    k_ser = k_fastener or _fastener_slip_modulus(density, scenario, diameter)
     k_fast = width * k_ser / (2.0 * spacing * (1.0 + height / width))
     return 1.0 / (1.0 / k_panel + 1.0 / k_fast)
 
@@ -300,7 +310,11 @@ def _door_support_nodes(design: DesignGraph, door: DoorMechanism, sys_nodes: dic
         return [min(rail, key=lambda i: abs(xyz[i, ax] - (c[ax] + s * 0.3 * door.leaf_width_mm))) for s in (-1, 1)]
     # The post the hinges are screwed to is the one nearest the pivot.
     posts = [ns for b, ns in sys_nodes.items() if b.startswith("post-")]
-    post = min(posts, key=lambda ns: float(np.linalg.norm(xyz[ns[0], :2] - c[:2])))
+    def away(ns: list[int]) -> float:
+        return float(np.linalg.norm(xyz[ns[0], :2] - c[:2]))
+
+    best = min(map(away, posts))
+    post = [i for ns in posts if away(ns) < best + 1.0 for i in ns]  # a post may be split where ribs join it
     zs = door.hinge_z_stations_mm or [c[2] - door.leaf_height_mm * 0.4, c[2] + door.leaf_height_mm * 0.4]
     return [min(post, key=lambda i: abs(xyz[i, 2] - z)) for z in (min(zs), max(zs))]
 
@@ -387,8 +401,13 @@ def _assemble_frame_system(design: DesignGraph, scenario: Scenario) -> FrameSyst
         ax = [i for i in range(3) if i != k_ax]
         w, h = pnl.size_mm[ax[0]], pnl.size_mm[ax[1]]
         # Per-fastener spring, softened so the sheet's own shear flexibility is included.
-        k_ser = _fastener_slip_modulus(spec.density_kg_per_m3, scenario)
-        ratio = panel_racking_stiffness(spec.g_mpa, pnl.thickness_mm, w, h, scenario, fg.max_spacing_mm, spec.density_kg_per_m3) / (
+        screw = sheet_fastener(fg.fastener_catalog_id)
+        rho = math.sqrt(spec.density_kg_per_m3 * PINE_DENSITY) if screw.into_wood else spec.density_kg_per_m3
+        k_ser, limit_n = _fastener_slip_modulus(rho, scenario, screw.diameter_mm), screw.slip_load_n
+        if fg.glued:
+            bond = GLUE_WIDTH_MM * fg.max_spacing_mm * GLUE_BONDED[scenario]
+            k_ser, limit_n = max(k_ser, bond * GLUE_K), max(limit_n, bond * GLUE_SHEAR_MPA)
+        ratio = panel_racking_stiffness(spec.g_mpa, pnl.thickness_mm, w, h, scenario, fg.max_spacing_mm, rho, screw.diameter_mm, k_ser) / (
             w * k_ser / (2.0 * fg.max_spacing_mm * (1.0 + h / w))
         )
         bars = np.array(sorted({i for bid, c in beam_nodes.items() if _bar_id(bid) in fg.into_part_ids for i in c}))
@@ -409,7 +428,7 @@ def _assemble_frame_system(design: DesignGraph, scenario: Scenario) -> FrameSyst
             ties.append((i, kt / n, B))
         for k in range(3):
             M[base + k, base + k] += 1e-9
-        sheets.append(Sheet(pnl.id, base, ties, (ax[0], ax[1])))
+        sheets.append(Sheet(pnl.id, base, ties, (ax[0], ax[1]), limit_n))
 
     for d in design.doors:
         for i in _door_support_nodes(design, d, beam_nodes, xyz):
@@ -509,10 +528,10 @@ def _open_door_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, extra_
 
 
 def _suction_loads(design: DesignGraph, fs: FrameSystem, F: np.ndarray, pressure_pa: float) -> None:
-    """Inward pressure on every roof, wall and door surface."""
+    """Inward pressure on every roof, wall and door surface. A second layer shares the first one's load."""
     centre = fs.xyz.mean(axis=0)
     for pnl in design.panels:
-        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop", "left-stop", "elec-")):
+        if pnl.assembly == "front-stops" or pnl.id.startswith(("trim-", "front-stop", "left-stop", "elec-", "liner-")):
             continue
         k = "xyz".index(pnl.normal_axis)
         area = float(np.prod([pnl.size_mm[i] for i in range(3) if i != k])) / 1e6
@@ -604,7 +623,7 @@ def _solve_load_case(
     for sh in fs.sheets:
         for i, k_one, B in sh.ties:
             rel = B @ np.array([u[6 * i + sh.axes[0]], u[6 * i + sh.axes[1]], *u[sh.base_dof:sh.base_dof + 3]])
-            fast_util = max(fast_util, k_one * float(np.hypot(*rel)) / FASTENER_SLIP_N)
+            fast_util = max(fast_util, k_one * float(np.hypot(*rel)) / sh.slip_load_n)
 
     n6 = 6 * len(fs.xyz)
     rz = react[:n6].reshape(-1, 6)[:, 2]
@@ -624,10 +643,6 @@ def _solve_load_case(
         ),
         min_buckling_sf,
     )
-
-
-# Friction slip of one M6 slot-8 fixing at about 5 Nm; conservative, unmeasured.
-FASTENER_SLIP_N = 450.0
 
 
 def _compute_door_sag(
@@ -822,6 +837,8 @@ def _compute_order_panel_flex(design: DesignGraph, suction_pa: float) -> list[Pa
             continue
         spec = PANELS[pnl.catalog_id]
         t, a, b = sorted(pnl.size_mm)
+        if pnl.free_span_mm:
+            a, b = sorted(pnl.free_span_mm)
         q_g = spec.density_kg_per_m3 * 9.81e-9 * t if pnl.normal_axis == "z" else 0.0
         q_live = (150.0 if pnl.normal_axis == "z" else 50.0) / (a * b)
 

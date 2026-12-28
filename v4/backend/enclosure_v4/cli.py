@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 from .exports import (
@@ -14,6 +15,7 @@ from .exports import (
     export_quotation_pack_zip,
     write_json_schemas,
 )
+from .results import drop_old_versions, evaluation
 from .scoring import compare_variants, evaluate_variant
 from .variants import get_preset_by_id, get_preset_variants
 
@@ -26,6 +28,8 @@ def main() -> None:
     p_schema.add_argument("--out", default="schema", help="Output directory")
 
     sub.add_parser("benchmark", help="Run full FEA + MuJoCo + BOM A/B benchmark across presets")
+
+    sub.add_parser("precompute", help="Simulate every preset once and save the results for the web app")
 
     p_exp = sub.add_parser("export", help="Export quotation pack, STEP, DXF, CSV, guide & report")
     p_exp.add_argument("--variant", default="hybrid-3060-sliding")
@@ -51,6 +55,12 @@ def main() -> None:
                 f"| EUR {b.total_price_eur.min:.0f}-{b.total_price_eur.nominal:.0f}-{b.total_price_eur.max:.0f} "
                 f"| rack {f.conservative_max_racking_mm:.2f}mm | door {f.worst_door_sag_mm:.2f}mm"
             )
+    elif args.cmd == "precompute":
+        drop_old_versions()
+        for v in get_preset_variants():
+            t0 = time.perf_counter()
+            evaluation(v)
+            print(f"{v.id}: {time.perf_counter() - t0:.1f} s")
     elif args.cmd == "export":
         ev = evaluate_variant(get_preset_by_id(args.variant))
         out = Path(args.out)

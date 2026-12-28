@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -19,11 +18,12 @@ from .exports import (
     export_panels_dxf,
     export_quotation_pack_zip,
 )
+from .results import ablations, evaluation
 from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, VariantSpec
-from .scoring import compare_variants, compute_ablation_impacts, evaluate_variant
+from .scoring import compare_variants
 from .variants import get_preset_by_id, get_preset_variants
 
-app = FastAPI(title="Workbench Enclosure V4", version="4.3.0")
+app = FastAPI(title="Workbench Enclosure V4", version="4.5.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -33,25 +33,13 @@ app.add_middleware(
 )
 
 
-@lru_cache(maxsize=64)
-def _eval_cached(variant_json: str) -> VariantEvaluation:
-    spec = VariantSpec.model_validate_json(variant_json)
-    return evaluate_variant(spec)
-
-
-@lru_cache(maxsize=32)
-def _ablation_cached(variant_json: str) -> list[AblationImpact]:
-    spec = VariantSpec.model_validate_json(variant_json)
-    return compute_ablation_impacts(spec)
-
-
 class CompareRequest(BaseModel):
     variants: list[VariantSpec]
 
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "4.3.0"}
+    return {"status": "ok", "version": "4.5.0"}
 
 
 @app.get("/api/variants")
@@ -65,16 +53,19 @@ def list_variants() -> dict[str, object]:
                 {"value": "3060-headers", "label": "30×30 frame + upright 30×60 front header"},
                 {"value": "3060-full", "label": "30×60 primary posts & headers"},
                 {"value": "4040", "label": "40×40 heavy frame"},
+                {"value": "pine-4545", "label": "45×45 pine + 6 mm plywood (complete design)"},
             ],
             "joinery": [
                 {"value": "cbr-brackets", "label": "Die-cast corner brackets only (CBR3030)"},
                 {"value": "cbr-plus-gussets", "label": "5-hole steel L-gusset plates (CJP3030L)"},
                 {"value": "heavy-gussets-and-shear", "label": "Double steel gussets / heavy 4040"},
+                {"value": "screwed-angles", "label": "Glue, long screws and steel angles (plywood design)"},
             ],
             "front_doors": [
                 {"value": "glass-4mm-inset", "label": "4 mm tempered glass (inset, heavy)"},
                 {"value": "polycarb-5mm-inset", "label": "5 mm polycarbonate (inset, light & shatter-safe)"},
                 {"value": "polycarb-6mm-mullion", "label": "6 mm polycarbonate + removable centre mullion"},
+                {"value": "polycarb-4mm-overlay", "label": "4 mm polycarbonate on pine, closing over the frame (plywood design)"},
             ],
             "side_access": [
                 {"value": "left-hinged-rear-hatch", "label": "Hinged left door + lift-off plywood rear hatch"},
@@ -83,6 +74,7 @@ def list_variants() -> dict[str, object]:
                 {"value": "lift-off-vhb", "label": "Lift-off · 3M VHB J-edge pulls (lightest, zero Lexan holes)"},
                 {"value": "swing-doors", "label": "Simple outward hinged swing doors (zero Lexan holes)"},
                 {"value": "bifold-printed-track", "label": "Printed PETG overhead track bifolds (v3)"},
+                {"value": "left-pair-rear-panels", "label": "Two narrow left doors + two rear lift-off panels (plywood design)"},
             ],
             "roof_style": [
                 {"value": "one-piece-single-beam", "label": "1 solid roof deck · 1 stout upright 30×60 centre beam (stiffest)"},
@@ -94,6 +86,7 @@ def list_variants() -> dict[str, object]:
             ],
             "wall_material": [
                 {"value": "wood-6mm", "label": "6 mm plywood (non-structural)"},
+                {"value": "wood-6mm-double", "label": "Two glued layers of 6 mm plywood (plywood design)"},
                 {"value": "plywood-9mm", "label": "9 mm birch structural plywood"},
                 {"value": "plywood-12mm", "label": "12 mm birch structural plywood"},
             ],
@@ -105,6 +98,7 @@ def list_variants() -> dict[str, object]:
             "hinge_class": [
                 {"value": "cfg-3030-pa6", "label": "CFG.30/30 PA6 technopolymer hinges"},
                 {"value": "metal-heavy-duty", "label": "Die-cast zinc/steel-pin heavy hinges"},
+                {"value": "steel-butt", "label": "Ordinary steel butt hinges (plywood design)"},
             ],
         },
     }
@@ -116,34 +110,34 @@ def evaluate_preset(variant_id: str) -> VariantEvaluation:
         spec = get_preset_by_id(variant_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _eval_cached(spec.model_dump_json())
+    return evaluation(spec)
 
 
 @app.post("/api/evaluate", response_model=VariantEvaluation)
 def evaluate_custom(spec: VariantSpec) -> VariantEvaluation:
-    return _eval_cached(spec.model_dump_json())
+    return evaluation(spec)
 
 
 @app.post("/api/evals/ablations", response_model=list[AblationImpact])
 def variant_ablations(spec: VariantSpec) -> list[AblationImpact]:
-    return _ablation_cached(spec.model_dump_json())
+    return ablations(spec)
 
 
 @app.get("/api/evals/presets", response_model=ComparisonSummary)
 def compare_presets() -> ComparisonSummary:
-    return compare_variants(get_preset_variants())
+    return compare_variants(get_preset_variants(), evaluation)
 
 
 @app.post("/api/evals/compare", response_model=ComparisonSummary)
 def compare_custom(req: CompareRequest) -> ComparisonSummary:
     if not req.variants:
         raise HTTPException(status_code=422, detail="At least one variant is required.")
-    return compare_variants(req.variants)
+    return compare_variants(req.variants, evaluation)
 
 
 @app.post("/api/export/{fmt}")
 def export_artifact(fmt: str, spec: VariantSpec) -> Response:
-    ev = _eval_cached(spec.model_dump_json())
+    ev = evaluation(spec)
     slug = f"{ev.design.variant.id}-{ev.design.revision}"
     if fmt == "bom.csv":
         return Response(

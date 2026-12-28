@@ -388,8 +388,8 @@ export default function Viewport3D(props: Viewport3DProps) {
       }
       const worldPos = toThree(vp.center_mm);
 
-      const matchDoor = vp.motion_group.match(/^(front-left|front-right|left-rear|back-right)-(a|b)$/);
-      if (matchDoor) {
+      const matchDoor = vp.motion_group.match(/^(.+)-(a|b)$/);
+      if (matchDoor && doorById.has(matchDoor[1])) {
         const doorId = matchDoor[1];
         const leaf = matchDoor[2];
         const piv = doorPivots.get(doorId);

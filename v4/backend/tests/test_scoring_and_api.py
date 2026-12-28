@@ -31,7 +31,9 @@ def test_ab_comparison_ranks_sound_variants_above_v3_baseline():
     assert rec.scorecard.all_hard_passed
     assert rec.order is not None and rec.order.digital_pass
     assert rec.scorecard.overall_score > v3.scorecard.overall_score + 30.0
-    assert rec.mountability.score_0_to_100 > v3.mountability.score_0_to_100 + 40.0
+    assert rec.mountability.score_0_to_100 > v3.mountability.score_0_to_100
+    # The plywood design may win on price, but the bolted aluminium one must stay far quicker to build than v3.
+    assert by_id["hybrid-3060-hinged"].mountability.score_0_to_100 > v3.mountability.score_0_to_100 + 40.0
     assert rec.design.clearance.workpiece_loading_ok
     assert rec.design.clearance.inlet_to_hose_ratio >= 2.0
     assert len(rec.bom.assembly_steps) >= 6
@@ -140,7 +142,7 @@ def test_fastapi_endpoints_and_validation():
 
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json()["version"] == "4.3.0"
+    assert r.json()["version"] == "4.5.0"
 
     r_vars = client.get("/api/variants")
     assert r_vars.status_code == 200
@@ -151,7 +153,7 @@ def test_fastapi_endpoints_and_validation():
     assert r_eval.status_code == 200
     assert r_eval.json()["scorecard"]["all_hard_passed"] is True
 
-    for vid in ("hybrid-3060-liftoff-framed", "hybrid-3060-liftoff-vhb", "hybrid-3060-sliding", "hybrid-3060-hinged"):
+    for vid in ("hybrid-3060-liftoff-framed", "hybrid-3060-liftoff-vhb", "hybrid-3060-sliding", "hybrid-3060-hinged", "plywood-pine", "plywood-pine-double"):
         rv = client.get(f"/api/evaluate/{vid}")
         assert rv.status_code == 200
         assert rv.json()["scorecard"]["all_hard_passed"] is True

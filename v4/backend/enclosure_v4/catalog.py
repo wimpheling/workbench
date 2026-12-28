@@ -107,7 +107,32 @@ class MiscHardwareSpec(BaseModel):
 # Extrusion profiles (Wolweiss / Reiman Portugal catalogue)
 # ---------------------------------------------------------------------------
 
+# Ungraded DIY pine. The low-end stiffness of class C18 (EN 338) is used everywhere, not the mean,
+# and bending strength is a design value for service with vibration and changing humidity.
+PINE_E = 6000.0
+PINE_G = 380.0
+PINE_FM = 10.0
+PINE_DENSITY = 420.0
+
 PROFILES: dict[str, ProfileSpec] = {
+    "PINE-45X45": ProfileSpec(
+        catalog_id="PINE-45X45", name="45x45 mm planed pine batten", supplier="Timber merchant / DIY store PT", product_code="PINE-45x45",
+        width_mm=45.0, height_mm=45.0, area_mm2=2025.0, ix_mm4=341719.0, iy_mm4=341719.0, j_mm4=577505.0,
+        e_mpa=PINE_E, g_mpa=PINE_G, yield_mpa=PINE_FM, mass_kg_per_m=0.851,
+        price_eur_per_m=RangeValue(min=2.8, nominal=3.9, max=5.5, unit="EUR/m", provenance="assumed"), cut_fee_eur=0.0, provenance="assumed",
+    ),
+    "PINE-45X95": ProfileSpec(
+        catalog_id="PINE-45X95", name="45x95 mm planed pine batten", supplier="Timber merchant / DIY store PT", product_code="PINE-45x95",
+        width_mm=45.0, height_mm=95.0, area_mm2=4275.0, ix_mm4=3215156.0, iy_mm4=721406.0, j_mm4=2028107.0,
+        e_mpa=PINE_E, g_mpa=PINE_G, yield_mpa=PINE_FM, mass_kg_per_m=1.796,
+        price_eur_per_m=RangeValue(min=4.5, nominal=6.5, max=9.5, unit="EUR/m", provenance="assumed"), cut_fee_eur=0.0, provenance="assumed",
+    ),
+    "PINE-45X27": ProfileSpec(
+        catalog_id="PINE-45X27", name="45x27 mm planed pine batten", supplier="Timber merchant / DIY store PT", product_code="PINE-45x27",
+        width_mm=45.0, height_mm=27.0, area_mm2=1215.0, ix_mm4=73811.0, iy_mm4=205031.0, j_mm4=184848.0,
+        e_mpa=PINE_E, g_mpa=PINE_G, yield_mpa=PINE_FM, mass_kg_per_m=0.510,
+        price_eur_per_m=RangeValue(min=1.6, nominal=2.4, max=3.6, unit="EUR/m", provenance="assumed"), cut_fee_eur=0.0, provenance="assumed",
+    ),
     "AST03003004": ProfileSpec(
         catalog_id="AST03003004",
         name="30×30 T-slot aluminium extrusion (slot 8)",
@@ -322,6 +347,22 @@ PANELS: dict[str, PanelMaterialSpec] = {
 # ---------------------------------------------------------------------------
 
 JOINTS: dict[str, JointHardwareSpec] = {
+    "ANGLE-90": JointHardwareSpec(
+        catalog_id="ANGLE-90", name="Steel angle 90x90x40x2.5 with six 5x40 screws, plus two 6x120 screws through the joint", supplier="DIY store PT", product_code="ANGLE-90", kind="corner-bracket", mass_kg=0.13,
+        rotational_stiffness_nmm_per_rad=RangeValue(min=600000.0, nominal=2000000.0, max=6000000.0, unit="N*mm/rad", provenance="assumed"),
+        max_moment_nmm=RangeValue(min=15000.0, nominal=30000.0, max=50000.0, unit="N*mm", provenance="assumed"),
+        max_shear_n=RangeValue(min=800.0, nominal=1500.0, max=2200.0, unit="N", provenance="assumed"),
+        fastener_count=8, unit_price_eur=RangeValue(min=1.0, nominal=1.8, max=3.2, unit="EUR", provenance="assumed"), provenance="assumed",
+        notes="Glue on the end grain is ignored. Pilot-drill every screw. Test one corner before trusting the stiffness.",
+    ),
+    "ANGLE-50": JointHardwareSpec(
+        catalog_id="ANGLE-50", name="Steel angle 50x50x35x2 with four 5x40 screws, plus one 6x120 screw", supplier="DIY store PT", product_code="ANGLE-50", kind="corner-bracket", mass_kg=0.05,
+        rotational_stiffness_nmm_per_rad=RangeValue(min=200000.0, nominal=700000.0, max=2000000.0, unit="N*mm/rad", provenance="assumed"),
+        max_moment_nmm=RangeValue(min=6000.0, nominal=12000.0, max=20000.0, unit="N*mm", provenance="assumed"),
+        max_shear_n=RangeValue(min=400.0, nominal=800.0, max=1200.0, unit="N", provenance="assumed"),
+        fastener_count=5, unit_price_eur=RangeValue(min=0.5, nominal=0.9, max=1.6, unit="EUR", provenance="assumed"), provenance="assumed",
+        notes="Ribs and roof battens only.",
+    ),
     "CBR3030": JointHardwareSpec(
         catalog_id="CBR3030",
         name="Die-cast 30×30 corner bracket + M6 slot hardware",
@@ -448,6 +489,13 @@ JOINTS: dict[str, JointHardwareSpec] = {
 # ---------------------------------------------------------------------------
 
 HINGES: dict[str, HingeSpec] = {
+    "HINGE-BUTT-80": HingeSpec(
+        catalog_id="HINGE-BUTT-80", name="Steel butt hinge 80x50 mm, removable pin", supplier="DIY store PT", product_code="BUTT-80x50", mass_kg=0.09,
+        max_radial_load_n=RangeValue(min=150.0, nominal=300.0, max=500.0, unit="N", provenance="assumed"), max_axial_load_n=RangeValue(min=120.0, nominal=250.0, max=400.0, unit="N", provenance="assumed"),
+        rotational_sag_stiffness_nmm_per_rad=RangeValue(min=50000000.0, nominal=150000000.0, max=300000000.0, unit="N*mm/rad", provenance="assumed", note='Pair couple stiffness, limited by 4 mm screws in pine'),
+        friction_torque_nm=0.08, fastener_count=6, unit_price_eur=RangeValue(min=1.2, nominal=2.2, max=4.0, unit="EUR", provenance="assumed"), provenance="assumed",
+        notes="No load rating published. Fixed with 4x30 screws.",
+    ),
     "CFG3030": HingeSpec(
         catalog_id="CFG3030",
         name="Elesa+Ganter CFG.30/30 SH-6-C33 technopolymer hinge",
@@ -509,6 +557,56 @@ HINGES: dict[str, HingeSpec] = {
 # ---------------------------------------------------------------------------
 
 MISC_HARDWARE: dict[str, MiscHardwareSpec] = {
+    "WOOD-SCREW-4X35": MiscHardwareSpec(
+        catalog_id="WOOD-SCREW-4X35", name="4x35 countersunk wood screw", supplier="DIY store PT", product_code="WOOD-SCREW-4X35", category="fasteners", mass_kg=0.003,
+        unit_price_eur=RangeValue(min=0.03, nominal=0.05, max=0.09, unit="EUR", provenance="assumed"), provenance="assumed", notes="Plywood to pine, 29 mm into the pine.",
+    ),
+    "PC-SCREW-4X30": MiscHardwareSpec(
+        catalog_id="PC-SCREW-4X30", name="4x30 pan-head screw with 16 mm EPDM washer", supplier="DIY store PT", product_code="PC-SCREW-4X30", category="fasteners", mass_kg=0.004,
+        unit_price_eur=RangeValue(min=0.08, nominal=0.15, max=0.3, unit="EUR", provenance="assumed"), provenance="assumed", notes="Drill the clear sheet 8 mm so it can expand. Do not overtighten.",
+    ),
+    "TRIM-SCREW-4X35": MiscHardwareSpec(
+        catalog_id="TRIM-SCREW-4X35", name="4x35 countersunk wood screw (cover strips)", supplier="DIY store PT", product_code="TRIM-SCREW-4X35", category="fasteners", mass_kg=0.003,
+        unit_price_eur=RangeValue(min=0.04, nominal=0.06, max=0.1, unit="EUR", provenance="assumed"), provenance="assumed", notes="Cover strip through the clear sheet into the door frame; 8 mm holes in the clear sheet.",
+    ),
+    "HINGE-SCREW-4X30": MiscHardwareSpec(
+        catalog_id="HINGE-SCREW-4X30", name="4x30 countersunk wood screw", supplier="DIY store PT", product_code="HINGE-SCREW-4X30", category="fasteners", mass_kg=0.003,
+        unit_price_eur=RangeValue(min=0.03, nominal=0.05, max=0.09, unit="EUR", provenance="assumed"), provenance="assumed", notes="Three per hinge plate.",
+    ),
+    "KNOB-INSERT-M6": MiscHardwareSpec(
+        catalog_id="KNOB-INSERT-M6", name="M6x25 star knob with M6 threaded insert for wood", supplier="DIY store PT", product_code="KNOB-INSERT-M6", category="fasteners", mass_kg=0.03,
+        unit_price_eur=RangeValue(min=1.2, nominal=2.2, max=3.8, unit="EUR", provenance="assumed"), provenance="assumed", notes="Glue the insert into the post. Hand-tight.",
+    ),
+    "DOOR-FOAM-M": MiscHardwareSpec(
+        catalog_id="DOOR-FOAM-M", name="Self-adhesive closed-cell EPDM foam 10x6 mm (per metre)", supplier="DIY store PT", product_code="DOOR-FOAM-M", category="sealing", mass_kg=0.01,
+        unit_price_eur=RangeValue(min=0.4, nominal=0.8, max=1.5, unit="EUR", provenance="assumed"), provenance="assumed", notes="Squeezed from 6 to 3 mm behind doors and rear panels.",
+    ),
+    "WOOD-CATCH": MiscHardwareSpec(
+        catalog_id="WOOD-CATCH", name="Magnetic cupboard catch with strike plate", supplier="DIY store PT", product_code="WOOD-CATCH", category="hardware", mass_kg=0.03,
+        unit_price_eur=RangeValue(min=1.0, nominal=2.0, max=4.0, unit="EUR", provenance="assumed"), provenance="assumed", notes="One per door.",
+    ),
+    "TURN-LATCH": MiscHardwareSpec(
+        catalog_id="TURN-LATCH", name="Turn button: 70x30x5 steel bar on an M6 bolt and nyloc, with a pine block and two 5x70 screws", supplier="DIY store PT", product_code="TURN-LATCH", category="hardware", mass_kg=0.11,
+        unit_price_eur=RangeValue(min=1.0, nominal=2.0, max=4.0, unit="EUR", provenance="assumed"), provenance="assumed",
+        notes="Top and bottom of the door that opens first in each pair. Glue the block. A magnet alone lets a thrown offcut push the door open.",
+    ),
+    "WOOD-GLUE": MiscHardwareSpec(
+        catalog_id="WOOD-GLUE", name="D3 wood glue, 750 g", supplier="DIY store PT", product_code="WOOD-GLUE", category="consumables", mass_kg=0.75,
+        unit_price_eur=RangeValue(min=7.0, nominal=11.0, max=16.0, unit="EUR", provenance="assumed"), provenance="assumed", notes="Frames, leaf corners, sheet edges.",
+    ),
+    "VARNISH-2L5": MiscHardwareSpec(
+        catalog_id="VARNISH-2L5", name="Water-based varnish, 2.5 l", supplier="DIY store PT", product_code="VARNISH-2L5", category="consumables", mass_kg=2.0,
+        unit_price_eur=RangeValue(min=25.0, nominal=38.0, max=60.0, unit="EUR", provenance="assumed"), provenance="assumed", notes="Two coats on every face and edge, before assembly. Slows wood movement.",
+    ),
+    "TABLE-BOLT-SET": MiscHardwareSpec(
+        catalog_id="TABLE-BOLT-SET", name="M6x90 bolt down through the front sill and table, wide washers and nyloc", supplier="DIY store PT",
+        product_code="M6x90", category="fasteners", mass_kg=0.05, unit_price_eur=RangeValue(min=0.8, nominal=1.4, max=2.4, unit="EUR", provenance="assumed"),
+        provenance="assumed", notes="Two in the front sill. Without them suction bows the sill about 12 mm.",
+    ),
+    "TABLE-ANGLE-SET": MiscHardwareSpec(
+        catalog_id="TABLE-ANGLE-SET", name="40x40x40x3 steel angle, M6x45 bolt through the table, washers and nyloc", supplier="DIY store PT", product_code="TABLE-ANGLE-SET", category="fasteners", mass_kg=0.12,
+        unit_price_eur=RangeValue(min=1.5, nominal=2.6, max=4.2, unit="EUR", provenance="assumed"), provenance="assumed", notes="Hold-downs along the left, right and back.",
+    ),
     "ROOF-BOLT-SET": MiscHardwareSpec(
         catalog_id="ROOF-BOLT-SET",
         name="M6×16 screw + OBO wide washer + slot-8 nut",
@@ -853,3 +951,29 @@ MISC_HARDWARE: dict[str, MiscHardwareSpec] = {
         notes="Leave 850 mm of hose hanging from the arm tip to the dust boot. Do not add a second arm.",
     ),
 }
+
+
+class SheetFastener(BaseModel):
+    """Mechanics of a screw that holds a sheet to a bar."""
+
+    model_config = ConfigDict(frozen=True)
+
+    diameter_mm: float
+    slip_load_n: float
+    hole_mm: float
+    into_wood: bool = False
+
+
+# 450 N: friction slip of an M6 slot-8 fixing at about 5 Nm. 300 N: design shear of a 4 mm screw
+# through 6 mm plywood into pine. Both are assumptions.
+SLOT_FASTENER = SheetFastener(diameter_mm=6.0, slip_load_n=450.0, hole_mm=6.5)
+SHEET_FASTENERS: dict[str, SheetFastener] = {
+    "WOOD-SCREW-4X35": SheetFastener(diameter_mm=4.0, slip_load_n=300.0, hole_mm=4.5, into_wood=True),
+    "TRIM-SCREW-4X35": SheetFastener(diameter_mm=4.0, slip_load_n=300.0, hole_mm=4.5, into_wood=True),
+    "PC-SCREW-4X30": SheetFastener(diameter_mm=4.0, slip_load_n=300.0, hole_mm=8.0, into_wood=True),
+    "KNOB-INSERT-M6": SheetFastener(diameter_mm=6.0, slip_load_n=300.0, hole_mm=7.0, into_wood=True),
+}
+
+
+def sheet_fastener(catalog_id: str) -> SheetFastener:
+    return SHEET_FASTENERS.get(catalog_id, SLOT_FASTENER)

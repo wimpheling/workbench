@@ -97,8 +97,27 @@ export default function EvalsPage(props: EvalsPageProps) {
     });
   }
 
+  // The plywood design is one complete set of parts: choosing any piece of it loads all of it, and leaving it loads the aluminium set.
+  function presetOf(wood: boolean, double = false) {
+    const id = wood ? (double ? "plywood-pine-double" : "plywood-pine") : "hybrid-3060-hinged";
+    return props.evaluations.find((e) => e.design.variant.id === id)?.design.variant;
+  }
+
   function updateField<K extends keyof VariantSpec>(key: K, value: VariantSpec[K]) {
-    setDraft((prev) => ({ ...prev, [key]: value }));
+    setDraft((prev) => {
+      const next = { ...prev, [key]: value };
+      const wasWood = prev.frame_profile === "pine-4545";
+      const pieces: (keyof VariantSpec)[] = ["frame_profile", "joinery", "front_doors", "side_access", "hinge_class", "roof_style", "wall_material", "hose_system"];
+      const double = (key === "wall_material" ? value : prev.wall_material) === "wood-6mm-double";
+      const wood = presetOf(true, double);
+      if (!wood || !pieces.includes(key)) return next;
+      const own: (keyof VariantSpec)[] = ["frame_profile", "joinery", "front_doors", "side_access", "hinge_class"];
+      const isWood = value === wood[key] && (wasWood || own.includes(key) || (key === "wall_material" && double));
+      if (!wasWood && !isWood) return next;
+      const set = isWood ? wood : presetOf(false);
+      if (!set) return next;
+      return { ...set, ...(isWood ? {} : { [key]: value }), id: prev.id, name: prev.name, dimensions: prev.dimensions };
+    });
   }
 
   function updateDim(key: keyof VariantSpec["dimensions"], value: number) {
@@ -120,7 +139,7 @@ export default function EvalsPage(props: EvalsPageProps) {
     await props.onAddCustomVariant({
       ...spec,
       id: cleanId,
-      detail_level: "concept",
+      detail_level: spec.frame_profile === "pine-4545" ? "order" : "concept",
       measurements: {},
     });
     setDraft((prev) => ({
@@ -383,7 +402,7 @@ export default function EvalsPage(props: EvalsPageProps) {
                 />
               </div>
               <div class="field">
-                <label>Frame Extrusion</label>
+                <label>Frame</label>
                 <select
                   value={draft().frame_profile}
                   onChange={(e) =>

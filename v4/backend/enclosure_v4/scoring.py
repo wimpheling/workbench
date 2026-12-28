@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Callable
 
 from .airflow import run_airflow
 from .catalog import HINGES, JOINTS, MISC_HARDWARE, PANELS, PROFILES
@@ -12,6 +13,7 @@ from .fea import run_fea
 from .mujoco_sim import run_mujoco_suite
 from .order_bom import order_assembly_steps, order_bom_lines
 from .order_gate import order_invariants, order_readiness
+from .plywood import is_plywood
 from .schema import (
     AblationImpact,
     AssemblyStep,
@@ -508,6 +510,10 @@ def compute_mountability(design: DesignGraph, bom: BomReport) -> MountabilityRep
     if variant.roof_style in ("two-panel-hinged", "two-panel-bolted", "one-piece-single-beam"):
         two_person_steps += 1
 
+    if is_plywood(variant):
+        # Everything is cut, glued and varnished by hand, so use the step times.
+        base_h = sum(s.estimated_minutes for s in bom.assembly_steps) / 60
+
     score = 100.0
     score -= min(30.0, max(0.0, (total_fasteners - 140) * 0.12))
     score -= min(22.0, roof_fasteners * 0.24)
@@ -840,13 +846,15 @@ def evaluate_variant(variant: VariantSpec) -> VariantEvaluation:
 def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
     """Run single-factor what-if A/B ablations from a chosen baseline variant."""
     # Compare like with like: the detailed hardware exists for one design only.
-    variant = variant.model_copy(update={"detail_level": "concept", "measurements": {}})
+    wood = is_plywood(variant)
+    variant = variant.model_copy(update={"measurements": {}} if wood else {"detail_level": "concept", "measurements": {}})
     base = evaluate_variant(variant)
     candidates: list[tuple[str, str, str, VariantSpec]] = []
 
     def add_mod(label: str, field: str, new_val: str, **updates: object) -> None:
         mod = variant.model_copy(update=updates)
-        if mod != variant:
+        # The plywood design is one fixed set of parts; only its size can change.
+        if mod != variant and (not wood or field == "height_mm"):
             candidates.append((label, field, new_val, mod))
 
     add_mod(
@@ -902,9 +910,11 @@ def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
     return impacts
 
 
-def compare_variants(variants: list[VariantSpec]) -> ComparisonSummary:
+def compare_variants(
+    variants: list[VariantSpec], evaluate: Callable[[VariantSpec], VariantEvaluation] = evaluate_variant
+) -> ComparisonSummary:
     """Evaluate a batch of variants and compute Pareto frontier & top recommendation."""
-    evals = [evaluate_variant(v) for v in variants]
+    evals = [evaluate(v) for v in variants]
 
     pareto_ids: list[str] = []
     for a in evals:

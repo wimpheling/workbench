@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from .catalog import sheet_fastener
+from .fea import run_fea
+from .impact import impact_invariants
+from .plywood import is_plywood
+from .plywood_gate import WOOD_PHYSICAL_ONLY, plywood_invariants, without_glue
 from .schema import (
     AirflowReport,
     DesignGraph,
@@ -36,9 +41,9 @@ def rear_face_mm(design: DesignGraph) -> float:
 
 def left_reach_mm(design: DesignGraph) -> float:
     """How far the left door reaches out from the wall face as it swings."""
-    d = next(d for d in design.doors if d.side == "left-rear")
     wall = next(p for p in design.panels if p.id == "wall-left-front")
-    return d.leaf_width_mm + 3.0 + (wall.center_mm[0] - wall.size_mm[0] / 2) - d.hinge_pivot_mm[0]
+    face = wall.center_mm[0] - wall.size_mm[0] / 2
+    return max(d.leaf_width_mm + 3.0 + face - d.hinge_pivot_mm[0] for d in design.doors if d.side == "left-rear")
 
 
 def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air: AirflowReport) -> list[InvariantResult]:
@@ -51,44 +56,51 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
             title=title, measured=round(val, 2), limit=round(lim, 2), unit=unit, comparison=cmp, provenance=prov, message=msg))  # type: ignore[arg-type]
 
     clr = design.clearance
+    wood = is_plywood(design.variant)
+    # Wood sheets are glued as well as screwed; screw loads are judged as if the glue were gone.
+    bare = run_fea(without_glue(design)) if wood else fea
 
     def none_of(cid: str, cat: str, title: str, items: list[str], ok_msg: str, prov: str = "verified-spec") -> None:
         check(cid, cat, "hard", title, float(len(items)), 0.0, "issues", "<=", prov, ok_msg if not items else "; ".join(items[:4]))
 
     none_of("ORD-01", "geometry", "Every joint has a bracket seated on both bars", clr.seating_issues,
-            f"{len(design.connectors)} brackets and plates each seat on a real slot of both bars they join.")
-    none_of("ORD-02", "geometry", "Every sheet and hinge is screwed to a frame slot", clr.fixing_issues,
-            f"{sum(len(f.points_mm) for f in design.fixings)} screws land on slot centrelines, grip the nut and keep 10 mm of edge.")
+            f"{len(design.connectors)} brackets each seat flat on both bars they join.")
+    none_of("ORD-02", "geometry", "Every sheet and hinge is screwed to the frame", clr.fixing_issues,
+            f"{sum(len(f.points_mm) for f in design.fixings)} screws land on a bar, have enough grip and keep 10 mm of edge.")
     none_of("ORD-03", "geometry", "Doors move through full travel without hitting anything", clr.swept_collisions,
-            "All three hinged doors and the rear hatch move clear.")
+            "Every hinged door and lift-off panel moves clear.")
     none_of("ORD-04", "geometry", "Machine travel envelope is clear of every part", clr.machine_conflicts,
             "Nothing enters the assumed machine travel envelope.", "assumed")
-    bite, pane = worst_bite(design, fea)
-    check("ORD-05", "geometry", "hard", "Polycarbonate stays in its slots (cold, badly cut, under suction)", bite, MIN_BITE, "mm", ">=",
-          "datasheet-estimate", f"Worst remaining engagement {bite:.1f} mm on {pane}.")
-    need = max((g.thermal_growth_need_mm - g.edge_gap_mm for g in design.glazing), default=99.0)
-    check("ORD-06", "geometry", "hard", "Polycarbonate can expand without jamming in the frame", need, 0.0, "mm short", "<=",
-          "datasheet-estimate", f"Edge gap exceeds worst expansion by {-need:.1f} mm.")
+    if wood:
+        out += plywood_invariants(design, bare)
+    else:
+        bite, pane = worst_bite(design, fea)
+        check("ORD-05", "geometry", "hard", "Polycarbonate stays in its slots (cold, badly cut, under suction)", bite, MIN_BITE, "mm", ">=",
+              "datasheet-estimate", f"Worst remaining engagement {bite:.1f} mm on {pane}.")
+        need = max((g.thermal_growth_need_mm - g.edge_gap_mm for g in design.glazing), default=99.0)
+        check("ORD-06", "geometry", "hard", "Polycarbonate can expand without jamming in the frame", need, 0.0, "mm short", "<=",
+              "datasheet-estimate", f"Edge gap exceeds worst expansion by {-need:.1f} mm.")
     none_of("ORD-07", "mounting", "Every part is held by something real", clr.mounting_issues,
             f"All {len(design.visual_parts)} parts trace back to the frame, and {len(design.mounts)} accessories have declared fixings.")
     dims = design.variant.dimensions
-    left = next(d for d in design.doors if d.side == "left-rear")
+    left = max((d for d in design.doors if d.side == "left-rear"), key=lambda d: d.leaf_width_mm)
     spare = dims.left_wall_clearance_mm - left_reach_mm(design)
     check("ORD-08", "geometry", "hard", "Open left door leaves room in the aisle", spare, 50.0, "mm", ">=", "assumed",
           f"The open {left.leaf_width_mm:.0f} mm door leaves {spare:.0f} mm of the {dims.left_wall_clearance_mm:.0f} mm aisle.")
     deep = max(p.center_mm[1] + p.size_mm[1] / 2 for p in design.visual_parts if p.id.startswith("elec-")) - rear_face_mm(design)
     check("ORD-09", "geometry", "hard", "Controller, plugs and hand space fit behind the enclosure", dims.rear_wall_clearance_mm - deep - PLUG_SPACE_MM,
           0.0, "mm", ">=", "assumed", f"Controller stands {deep:.0f} mm off the wall; {PLUG_SPACE_MM:.0f} mm is kept for plugs.")
-    hatch = next(d for d in design.doors if d.mechanism == "lift-off-hatch")
+    hatch = max((d for d in design.doors if d.mechanism == "lift-off-hatch"), key=lambda d: d.leaf_mass_kg)
     check("ORD-10", "mounting", "hard", "Rear hatch is light enough for one person", hatch.leaf_mass_kg, 10.0, "kg", "<=", "datasheet-estimate",
-          f"Hatch weighs {hatch.leaf_mass_kg:.1f} kg and rests on a ledge while the knobs go in.")
+          f"Heaviest lift-off panel weighs {hatch.leaf_mass_kg:.1f} kg" + ("." if wood else " and rests on a ledge while the knobs go in."))
     vac = max((t.vacuum_on_peak_force_n for t in mj.door_tests), default=0.0)
     check("DYN-04", "dynamics", "advisory", "Pull to open a hinged door with the vacuum running", vac, 90.0, "N", "<=", "assumed",
           f"Peak pull {vac:.0f} N against suction and the magnetic catch.")
-    fast = max(lc.panel_fastener_utilization for lc in fea.load_cases)
+    slip = sheet_fastener(next(f.fastener_catalog_id for f in design.fixings if f.clamps_part_id.startswith("wall-"))).slip_load_n
+    fast = max(lc.panel_fastener_utilization for lc in bare.load_cases)
     check("STR-08", "structure", "hard", "Most loaded panel screw against joint slip", fast * 100, SCREW_SLIP_MIN * 100, "%", "<=", "assumed",
-          f"Worst screw carries {fast*100:.0f}% of an assumed 450 N slip load.")
-    anchors = sum(1 for p in design.visual_parts if p.id.startswith("hw-table-anchor-"))
+          f"Worst screw carries {fast*100:.0f}% of an assumed {slip:.0f} N limit.")
+    anchors = len({p.id.split("-")[3] for p in design.visual_parts if p.id.startswith("hw-table-anchor-")})
     pull_n = max(max(lc.max_uplift_n for lc in fea.load_cases), max(lc.base_shear_n for lc in fea.load_cases) / max(1, anchors))
     check("STR-09", "structure", "hard", "Table hold-down load per bracket", pull_n, 200.0, "N", "<=", "assumed", f"Worst hold-down sees {pull_n:.0f} N.")
     check("AIR-02", "airflow", "hard", "Suction with the inlet completely blocked", air.fault_pa, 400.0, "Pa", "<=", "datasheet-estimate",
@@ -98,6 +110,7 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
           f"Up to {rise:.0f} K above the room with the router at full input power.")
     diverged = [t.door_id for t in mj.door_tests if not t.solver_stable] + ([] if mj.hose_test.solver_stable else ["hose"])
     resid = max(lc.equilibrium_residual for lc in fea.load_cases)
+    out += impact_invariants(design)
     none_of("SOL-01", "solver", "Simulations stayed stable and in equilibrium", diverged,
             f"No solver resets; worst force residual {resid:.0e} of the applied load.")
     return out
@@ -105,6 +118,8 @@ def order_invariants(design: DesignGraph, fea: FeaReport, mj: MujocoReport, air:
 
 def measurement_items(design: DesignGraph, mj: MujocoReport) -> list[MeasurementItem]:
     m, h, dims = design.machine, design.hose, design.variant.dimensions
+    wood = is_plywood(design.variant)
+    rim = 102.0 if wood else 60.0  # both frame sides, plus the plywood overhang
     assert m is not None
     got = design.variant.measurements
     rows: list[tuple[str, str, str, str, float, float | None, float | None, list[str]]] = [
@@ -125,9 +140,9 @@ def measurement_items(design: DesignGraph, mj: MujocoReport) -> list[Measurement
          dims.hose_od_mm, None, dims.hose_od_mm + 20.0, ["roof panel hole", "printed collar"]),
         ("hose_bend_radius_mm", "Smallest hose bend before it kinks", "Bend it by hand; measure the inside radius just before it flattens.",
          "mm", dims.hose_min_bend_radius_mm, None, mj.hose_test.min_bend_radius_mm, ["hose boom"]),
-        ("table_width_mm", "Table top width", "Left to right, clear flat surface.", "mm", dims.width_mm + 60, dims.width_mm + 60, None, ["width cuts"]),
+        ("table_width_mm", "Table top width", "Left to right, clear flat surface.", "mm", dims.width_mm + rim, dims.width_mm + rim, None, ["width cuts"]),
         ("table_depth_mm", "Table top depth", "Front to back. The enclosure grew 100 mm in depth.", "mm",
-         dims.depth_mm + 60, dims.depth_mm + 60, None, ["depth cuts"]),
+         dims.depth_mm + rim, dims.depth_mm + rim, None, ["depth cuts"]),
         ("left_clearance_mm", "Free space left of the enclosure", "From the enclosure's left face to the nearest obstacle. The hinged door swings here.", "mm",
          dims.left_wall_clearance_mm, left_reach_mm(design) + 50.0, None, ["left door width"]),
         ("rear_clearance_mm", "Free space behind the enclosure", "From where the back wall will be. The enclosure is 100 mm deeper than before.", "mm",
@@ -136,6 +151,9 @@ def measurement_items(design: DesignGraph, mj: MujocoReport) -> list[Measurement
         ("controller_cable_reach_mm", "Shortest controller cable, free length",
          "From the machine's cable exit to the plug. The controller sits outside the back wall, near the middle.", "mm", 2000.0, 2000.0, None, ["controller mount"]),
     ]
+    if wood:
+        rows.append(("batten_size_mm", "Real size of the 45 mm battens", "Calipers on several battens, both ways. Shops sell 44, 45 and 47 mm under similar names.", "mm",
+                     45.0, 44.5, 45.5, ["every cut length", "doors", "bracket positions"]))
     out: list[MeasurementItem] = []
     for cid, title, how, unit, design_v, lo, hi, blocks in rows:
         v = got.get(cid)
@@ -174,7 +192,7 @@ def order_readiness(design: DesignGraph, invariants: list[InvariantResult], mj: 
     else:
         summary = "Every digital check passes and every measurement is inside its limits."
     return OrderReadiness(detail_level="order", digital_pass=ok, ready_to_order=ok and not open_, failed_checks=failed,
-                          measurements=items, physical_only=PHYSICAL_ONLY, summary=summary)
+                          measurements=items, physical_only=WOOD_PHYSICAL_ONLY if is_plywood(design.variant) else PHYSICAL_ONLY, summary=summary)
 
 
 __all__ = ["order_invariants", "order_readiness", "worst_bite"]

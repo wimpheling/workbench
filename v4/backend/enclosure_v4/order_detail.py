@@ -159,7 +159,7 @@ def panel_holes(p: PanelElement, fixings: list[FixingGroup]) -> list[tuple[float
     k = "xyz".index(p.normal_axis)
     out: list[tuple[float, float, str]] = []
     for f in fixings:
-        if f.fastener_catalog_id == "HINGE-BOLT-M8":
+        if f.fastener_catalog_id.startswith("HINGE-"):
             continue
         for pt in f.points_mm:
             u, v = panel_local(p, pt)

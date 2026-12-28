@@ -17,9 +17,9 @@ Severity = Literal["hard", "advisory"]
 CheckStatus = Literal["pass", "fail", "warn", "unknown"]
 DetailLevel = Literal["concept", "order"]
 
-FrameProfileChoice = Literal["3030", "3060-headers", "3060-full", "4040"]
-JoineryChoice = Literal["cbr-brackets", "cbr-plus-gussets", "heavy-gussets-and-shear"]
-FrontDoorChoice = Literal["glass-4mm-inset", "polycarb-5mm-inset", "polycarb-6mm-mullion"]
+FrameProfileChoice = Literal["3030", "3060-headers", "3060-full", "4040", "pine-4545"]
+JoineryChoice = Literal["cbr-brackets", "cbr-plus-gussets", "heavy-gussets-and-shear", "screwed-angles"]
+FrontDoorChoice = Literal["glass-4mm-inset", "polycarb-5mm-inset", "polycarb-6mm-mullion", "polycarb-4mm-overlay"]
 SideAccessChoice = Literal[
     "bifold-printed-track",
     "swing-doors",
@@ -27,6 +27,7 @@ SideAccessChoice = Literal[
     "lift-off-vhb",
     "sliding-exterior",
     "left-hinged-rear-hatch",
+    "left-pair-rear-panels",
 ]
 RoofStyleChoice = Literal[
     "one-piece-single-beam",
@@ -36,9 +37,9 @@ RoofStyleChoice = Literal[
     "four-panel-clamped",
     "six-panel-bolted",
 ]
-WallMaterialChoice = Literal["wood-6mm", "plywood-9mm", "plywood-12mm"]
+WallMaterialChoice = Literal["wood-6mm", "wood-6mm-double", "plywood-9mm", "plywood-12mm"]
 HoseSystemChoice = Literal["straight-placeholder", "overhead-boom", "xy-trolley"]
-HingeClassChoice = Literal["cfg-3030-pa6", "metal-heavy-duty"]
+HingeClassChoice = Literal["cfg-3030-pa6", "metal-heavy-duty", "steel-butt"]
 
 
 class RangeValue(BaseModel):
@@ -140,6 +141,18 @@ class VariantSpec(BaseModel):
 
     @model_validator(mode="after")
     def _order_detail_scope(self) -> VariantSpec:
+        wood = {
+            "frame_profile": "pine-4545", "joinery": "screwed-angles", "front_doors": "polycarb-4mm-overlay",
+            "side_access": "left-pair-rear-panels", "hinge_class": "steel-butt",
+        }
+        chosen = [k for k, v in wood.items() if getattr(self, k) == v]
+        double = self.wall_material == "wood-6mm-double"
+        if chosen or double:
+            fixed = {**wood, "roof_style": "two-panel-bolted", "wall_material": "wood-6mm-double" if double else "wood-6mm", "hose_system": "overhead-boom", "detail_level": "order"}
+            wrong = [k for k, v in fixed.items() if getattr(self, k) != v]
+            if wrong:
+                raise ValueError(f"The plywood design is one fixed set of choices; these do not belong to it: {', '.join(wrong)}")
+            return self
         if self.detail_level == "order" and (
             self.frame_profile != "3060-full"
             or self.side_access != "left-hinged-rear-hatch"
@@ -209,6 +222,9 @@ class PanelElement(BaseModel):
     structural_shear: bool = False
     corner_node_ids: list[str] = Field(default_factory=list)
     cutouts_mm: list[dict[str, float]] = Field(default_factory=list)
+    free_span_mm: tuple[float, float] | None = Field(
+        default=None, description="Largest bay between supports, when ribs divide the sheet; None = the whole sheet.",
+    )
     color: str = "#c9a66b"
     opacity: float = 1.0
     motion_group: str = "static"
@@ -264,6 +280,7 @@ class FixingGroup(BaseModel):
     into_part_ids: list[str]
     points_mm: list[tuple[float, float, float]]
     max_spacing_mm: float
+    glued: bool = False  # sheet also bonded along every bar it is screwed to
     screw_length_mm: float = 0.0
     stack_mm: float = 0.0
     note: str = ""
@@ -294,7 +311,7 @@ class AccessoryMount(BaseModel):
     id: str
     part_id: str
     host_part_id: str
-    kind: Literal["bolt", "wood-screw", "strap", "hole-fit"]
+    kind: Literal["bolt", "wood-screw", "strap", "hole-fit", "glue"]
     points_mm: list[tuple[float, float, float]] = Field(min_length=1)
     hole_mm: float = Field(description="Hole drilled in the host sheet; 0 = drill from the real part or no hole.")
     standoff_mm: float = 0.0
@@ -360,6 +377,7 @@ class VisualPart(BaseModel):
     name: str
     category: Literal[
         "extrusion",
+        "timber",
         "panel",
         "glazing",
         "hardware",
@@ -441,7 +459,7 @@ class DesignGraph(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    schema_version: str = "4.3.0"
+    schema_version: str = "4.4.0"
     revision: str
     variant: VariantSpec
     nodes: list[Node3D]

@@ -88,10 +88,58 @@ const ORDER_CHECKS: Record<number, string[]> = {
   ],
 };
 
+const PLYWOOD_CHECKS: Record<number, string[]> = {
+  1: [
+    "Measure several battens: this design needs 45 mm, give or take 0.5 mm",
+    "Mask the glue strips, then varnish everything else twice: glue does not hold on varnish",
+    "Match bottom-frame diagonals within 2 mm",
+    "Bolt the front sill straight down through the table in two places",
+  ],
+  2: [
+    "Stand the front header and roof beam on edge, 95 mm tall",
+    "Glue, long screws and a steel angle at every main joint",
+    "Check the diagonals of every face before the glue sets",
+  ],
+  3: [
+    "Glue the sheets on bare wood and fit every wall screw: the sheets stop the frame leaning",
+    "Glue the second layer inside the left wall, beside where you stand",
+    "Confirm the 60 mm relief hole is open and unfiltered",
+  ],
+  4: [
+    "Fix the E-stop holder and controller outside the back wall, with wide washers inside",
+    "Test the E-stop reach from where you work",
+  ],
+  5: [
+    "Glue the door frames on a flat surface and check they are not twisted",
+    "Drill the clear sheets 8 mm so they can expand",
+    "Hang the doors with a 3 mm gap: the front right and the near left ones open first",
+    "Fit two turn buttons per door pair and check they cover the door edge by 25 mm",
+    "Check the foam touches all the way round each door and rear panel",
+  ],
+  6: [
+    "Fit one 430 mm hose arm only, with 850 mm of hose hanging from its tip",
+    "Glue the roof and fit every screw: it braces the frame",
+  ],
+};
+
+const DOUBLE_WALL_CHECKS: Record<number, string[]> = {
+  3: [
+    "Glue the second layer inside every fixed wall, over the whole face, and clamp it until dry",
+    "Check the filter window and the 70 mm relief opening line up with the outer sheet",
+  ],
+  4: ["Drill through both layers and use bolts 6 mm longer"],
+  5: ["Glue the second layer inside both rear panels and check they still lift off freely"],
+};
+
 function getWorkshopChecksForStep(step: number, ev: VariantEvaluation): CheckItem[] {
   const v = ev.design.variant;
-  if (v.detail_level === "order" && ORDER_CHECKS[step]) {
-    return ORDER_CHECKS[step].map((label, i) => ({ id: `o${step}-${i}`, label }));
+  const wood = v.frame_profile === "pine-4545";
+  const double = v.wall_material === "wood-6mm-double";
+  const fixed = wood
+    ? [...(PLYWOOD_CHECKS[step] ?? []), ...(double ? DOUBLE_WALL_CHECKS[step] ?? [] : [])]
+    : ORDER_CHECKS[step];
+  if (v.detail_level === "order" && fixed?.length) {
+    return fixed.map((label, i) => ({ id: `${wood ? "w" : "o"}${step}-${i}`, label }));
   }
   switch (step) {
     case 1:
@@ -237,7 +285,7 @@ function formatPartDimensions(part: VisualPart): { sizeLabel: string; cutLengthM
   const longest = Math.round(sorted[0]);
   const mid = Math.round(sorted[1]);
   const min = Math.round(sorted[2]);
-  if (part.category === "extrusion") {
+  if (part.category === "extrusion" || part.category === "timber") {
     return {
       sizeLabel: `${longest} mm cut (${mid}×${min})`,
       cutLengthMm: longest,
@@ -289,6 +337,7 @@ function groupPartsForStep(parts: VisualPart[], step: number): GroupedPartRow[] 
   return Array.from(map.values()).sort((a, b) => {
     const order: Record<string, number> = {
       extrusion: 0,
+      timber: 0,
       panel: 1,
       glazing: 2,
       hose: 3,

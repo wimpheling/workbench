@@ -8,11 +8,13 @@ imperative design), `v4/` compiles a declarative typed schema (`v4/schema/`)
 into two real physical solvers, cost & mountability scoring, and fabrication
 exports. The order-grade design takes about 7 s, concepts about 1 s:
 
-**Only `hybrid-3060-hinged` is order-grade.** Its brackets, fixings, panes,
-stops and accessory mounts are modelled and gated. The other presets are comparison
-concepts. See [docs/ORDER_EVIDENCE.md](docs/ORDER_EVIDENCE.md) for sources,
+**Three designs are order-grade:** `hybrid-3060-hinged` (aluminium), the cheaper
+alternative `plywood-pine` (45 mm pine battens and 6 mm plywood), and `plywood-pine-double`,
+the same with a second plywood layer on every wall and rear panel. Their brackets,
+fixings, doors and accessory mounts are modelled and gated. The other presets are
+comparison concepts. See [docs/PLYWOOD.md](docs/PLYWOOD.md) for the plywood design. See [docs/ORDER_EVIDENCE.md](docs/ORDER_EVIDENCE.md) for sources,
 assumptions and design changes. The **Can I order this?** panel takes the 13
-measurements that must be made on the real machine and only then says "Ready".
+measurements (14 for plywood) that must be made on the real machine and only then says "Ready".
 
 1. **3D Semi-Rigid Frame + Shear Diaphragm + Plate FEA** (`enclosure_v4/fea.py`):
    - Exact 12-DOF Timoshenko beam-column stiffness with static-condensed
@@ -36,7 +38,7 @@ measurements that must be made on the real machine and only then says "Ready".
      (order-grade design).
    - Any solver reset fails the check instead of being reported as a result.
 3. **Explicit Invariants, Ablations & A/B Benchmarking** (`enclosure_v4/scoring.py`):
-   - 15 hard gates for concepts and 29 for the order-grade design, plus advisories, spanning structure, dynamics, geometry,
+   - 15 hard gates for concepts, 29 for the aluminium design and 34 for the plywood ones, plus advisories, spanning structure, dynamics, geometry,
      4×4 workpiece loading, right-wall passive baffled airflow (`>= 2× hose bore`),
      hose headroom/drag, and mounting complexity.
    - Portugal/EU `[min, nominal, max]` EUR BOM estimates with explicit
@@ -67,10 +69,15 @@ cd frontend
 npm install
 npm run build
 cd ..
+uv run python -m enclosure_v4.cli precompute
 uv run uvicorn enclosure_v4.service:app --host 127.0.0.1 --port 8004
 ```
 
 Open **http://127.0.0.1:8004**.
+
+`precompute` simulates every preset once and saves the results in `v4/.cache/`, so pages
+load at once. Skipping it only makes the first load slow. Results are tied to the backend
+code and `uv.lock`: after changing either, restart the server and run it again.
 
 For hot-reload frontend development, run the backend on port `8004` and
 `npm run dev` in `v4/frontend/` (`http://127.0.0.1:5174` with `/api` proxy).
