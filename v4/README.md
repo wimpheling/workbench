@@ -68,10 +68,15 @@ cd frontend
 npm install
 npm run build
 cd ..
+uv run python -m enclosure_v4.cli precompute
 uv run uvicorn enclosure_v4.service:app --host 127.0.0.1 --port 8004
 ```
 
 Open **http://127.0.0.1:8004**.
+
+`precompute` simulates every preset once and saves the results in `v4/.cache/`, so pages
+load at once. Skipping it only makes the first load slow. Results are tied to the backend
+code and `uv.lock`: after changing either, restart the server and run it again.
 
 For hot-reload frontend development, run the backend on port `8004` and
 `npm run dev` in `v4/frontend/` (`http://127.0.0.1:5174` with `/api` proxy).

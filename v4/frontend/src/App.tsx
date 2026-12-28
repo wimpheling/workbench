@@ -236,7 +236,7 @@ export default function App() {
           when={!loading() && activeEval()}
           fallback={
             <div class="loading-banner">
-              Running 3D Semi-Rigid FEA + MuJoCo dynamics across preset variants…
+              Loading designs… The first load after a design change runs the simulations and takes about 30 seconds.
             </div>
           }
         >

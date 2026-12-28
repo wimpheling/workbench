@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Callable
 
 from .airflow import run_airflow
 from .catalog import HINGES, JOINTS, MISC_HARDWARE, PANELS, PROFILES
@@ -909,9 +910,11 @@ def compute_ablation_impacts(variant: VariantSpec) -> list[AblationImpact]:
     return impacts
 
 
-def compare_variants(variants: list[VariantSpec]) -> ComparisonSummary:
+def compare_variants(
+    variants: list[VariantSpec], evaluate: Callable[[VariantSpec], VariantEvaluation] = evaluate_variant
+) -> ComparisonSummary:
     """Evaluate a batch of variants and compute Pareto frontier & top recommendation."""
-    evals = [evaluate_variant(v) for v in variants]
+    evals = [evaluate(v) for v in variants]
 
     pareto_ids: list[str] = []
     for a in evals:

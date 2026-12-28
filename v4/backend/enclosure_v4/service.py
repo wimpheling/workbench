@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -19,8 +18,9 @@ from .exports import (
     export_panels_dxf,
     export_quotation_pack_zip,
 )
+from .results import ablations, evaluation
 from .schema import AblationImpact, ComparisonSummary, VariantEvaluation, VariantSpec
-from .scoring import compare_variants, compute_ablation_impacts, evaluate_variant
+from .scoring import compare_variants
 from .variants import get_preset_by_id, get_preset_variants
 
 app = FastAPI(title="Workbench Enclosure V4", version="4.4.0")
@@ -31,18 +31,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@lru_cache(maxsize=64)
-def _eval_cached(variant_json: str) -> VariantEvaluation:
-    spec = VariantSpec.model_validate_json(variant_json)
-    return evaluate_variant(spec)
-
-
-@lru_cache(maxsize=32)
-def _ablation_cached(variant_json: str) -> list[AblationImpact]:
-    spec = VariantSpec.model_validate_json(variant_json)
-    return compute_ablation_impacts(spec)
 
 
 class CompareRequest(BaseModel):
@@ -121,34 +109,34 @@ def evaluate_preset(variant_id: str) -> VariantEvaluation:
         spec = get_preset_by_id(variant_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _eval_cached(spec.model_dump_json())
+    return evaluation(spec)
 
 
 @app.post("/api/evaluate", response_model=VariantEvaluation)
 def evaluate_custom(spec: VariantSpec) -> VariantEvaluation:
-    return _eval_cached(spec.model_dump_json())
+    return evaluation(spec)
 
 
 @app.post("/api/evals/ablations", response_model=list[AblationImpact])
 def variant_ablations(spec: VariantSpec) -> list[AblationImpact]:
-    return _ablation_cached(spec.model_dump_json())
+    return ablations(spec)
 
 
 @app.get("/api/evals/presets", response_model=ComparisonSummary)
 def compare_presets() -> ComparisonSummary:
-    return compare_variants(get_preset_variants())
+    return compare_variants(get_preset_variants(), evaluation)
 
 
 @app.post("/api/evals/compare", response_model=ComparisonSummary)
 def compare_custom(req: CompareRequest) -> ComparisonSummary:
     if not req.variants:
         raise HTTPException(status_code=422, detail="At least one variant is required.")
-    return compare_variants(req.variants)
+    return compare_variants(req.variants, evaluation)
 
 
 @app.post("/api/export/{fmt}")
 def export_artifact(fmt: str, spec: VariantSpec) -> Response:
-    ev = _eval_cached(spec.model_dump_json())
+    ev = evaluation(spec)
     slug = f"{ev.design.variant.id}-{ev.design.revision}"
     if fmt == "bom.csv":
         return Response(
